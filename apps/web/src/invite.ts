@@ -1,14 +1,23 @@
 /**
  * Enlace de invitación absoluto de una sala.
  *
- * Usa el origen y la ruta actuales para funcionar igual en local, en UAT y en
- * el dominio desplegado. Es el mismo enlace que acepta la entrada de la app
- * (`#/join/<código>`).
+ * Usa la URL canónica configurada (VITE_SITE_URL) para que compartir/QR/OG
+ * apunten siempre al dominio público.
  */
-export function inviteLink(
-  origin: string,
-  pathname: string,
-  code: string,
-): string {
-  return `${origin}${pathname}#/join/${code}`;
+export function inviteLink(siteUrl: string, code: string): string {
+  const base = siteUrl.replace(/\/+$/, '');
+  return `${base}/#/join/${code}`;
+}
+
+/** Texto de invitación (tono del juego, corto). */
+export function inviteShareText(code: string, modeLabel: string, link: string): string {
+  return `🃏 Mesa montada en Caos en la Mesa (${modeLabel}). Código: ${code}. Entra sin registro: ${link}`;
+}
+
+export function whatsappShareUrl(text: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+export function resultShareText(winner: string, link: string): string {
+  return `🏆 ${winner} se ha llevado la corona en Caos en la Mesa. ¿Te atreves? ${link}`;
 }

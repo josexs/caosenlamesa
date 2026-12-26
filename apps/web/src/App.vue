@@ -66,7 +66,8 @@ import { createActionTimers } from './action-timers';
 import { useLeaveConfirmation } from './leave-confirmation';
 import { ratingScopeKey, shouldShowRating, type RatingValue } from './ratings';
 import { championTitle, championRows, featuredRounds, rankByScore, roundHasTie, standingRows, tallyRows, winnerRows } from './results';
-import { inviteLink } from './invite';
+import { inviteLink, inviteShareText, whatsappShareUrl, resultShareText } from './invite';
+import { qrToDataUrl } from './qr';
 import { bindAdminZoomLock, zoomLockAction } from './zoom-lock';
 import {
   REPLACED_CLOSE_CODE,
@@ -1490,18 +1491,170 @@ function leaveRoom() {
   resetRatingFeedback(null);
   view.value = 'home';
 }
-const inviteUrl = computed(() => (room.value ? inviteLink(window.location.origin, window.location.pathname, room.value.code) : ''));
+const inviteUrl = computed(() => (room.value ? inviteLink(appConfig.siteUrl, room.value.code) : ''));
+const inviteText = computed(() => (room.value ? inviteShareText(room.value.code, modeLabel.value, inviteUrl.value) : ''));
+const whatsappUrl = computed(() => (inviteText.value ? whatsappShareUrl(inviteText.value) : ''));
+const qrDataUrl = computed(() => (inviteUrl.value ? qrToDataUrl(inviteUrl.value, { size: 220, margin: 2 }) : ''));
+const canNativeShare = computed(() => typeof navigator !== 'undefined' && typeof navigator.share === 'function');
 function copyCode() {
   if (!room.value) return;
-  const link = inviteUrl.value;
-  if (navigator.clipboard) navigator.clipboard.writeText(`${room.value.code} · ${link}`).catch(() => {});
-  flashNotice(`Código ${room.value.code} copiado. ¡Compártelo!`);
+  if (navigator.clipboard) navigator.clipboard.writeText(room.value.code).catch(() => {});
+  flashNotice(`Código ${room.value.code} copiado.`);
 }
-/** Enlace completo visible en el lobby: se copia tal cual, sin el código. */
 function copyInviteLink() {
   if (!inviteUrl.value) return;
   if (navigator.clipboard) navigator.clipboard.writeText(inviteUrl.value).catch(() => {});
-  flashNotice('Enlace de invitación copiado.');
+  flashNotice('Enlace copiado. Pégalo donde quieras.');
+}
+async function shareInvite() {
+  if (!inviteUrl.value) return;
+  if (canNativeShare.value) {
+    try {
+      await navigator.share({ title: 'Caos en la Mesa', text: inviteText.value, url: inviteUrl.value });
+      return;
+    } catch { /* cancelado o no soportado: fallback */ }
+  }
+  copyInviteLink();
+}
+
+function bestRoundAnswer(): { question: string; answer: string; votes: number } | null {
+  let best: { question: string; answer: string; votes: number } | null = null;
+  for (const r of (finalRounds.value || [])) {
+    for (const w of (r.winningAnswers || [])) {
+      if (!best || w.votes > best.votes) best = { question: r.questionText, answer: w.text, votes: w.votes };
+    }
+  }
+  return best;
+}
+
+async function shareResultImage() {
+  const winner = finalTitle.value || 'Ganador';
+  const standings = finalStandings.value || [];
+  const best = bestRoundAnswer();
+  const url = appConfig.siteUrl;
+  const W = 1080; const H = 1350;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // background
+  ctx.fillStyle = '#121018';
+  ctx.fillRect(0, 0, W, H);
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#2a1430'); g.addColorStop(1, '#121018');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+  const pad = 72;
+  ctx.fillStyle = '#FF5CA8';
+  ctx.font = '700 34px "DM Sans", sans-serif';
+  ctx.fillText('CAOS EN LA MESA', pad, 100);
+
+  ctx.fillStyle = '#f5f1ea';
+  ctx.font = '800 72px "Bricolage Grotesque", sans-serif';
+  ctx.fillText('🏆 Resultado final', pad, 190);
+
+  ctx.fillStyle = '#d7ff5f';
+  ctx.font = '800 54px "Bricolage Grotesque", sans-serif';
+  ctx.fillText(fitText(ctx, winner, W - pad * 2), pad, 270);
+
+  // standings
+  let y = 360;
+  ctx.fillStyle = '#f5f1ea';
+  ctx.font = '700 30px "DM Sans", sans-serif';
+  ctx.fillText('CLASIFICACIÓN', pad, y);
+  y += 30;
+  const rows = standings.slice(0, 8);
+  for (const row of rows) {
+    y += 54;
+    ctx.fillStyle = row.position === 1 ? '#2a2a18' : '#1f1b2b';
+    roundRect(ctx, pad, y-38, W - pad*2, 48, 12);
+    ctx.fill();
+    ctx.fillStyle = row.position === 1 ? '#d7ff5f' : '#f5f1ea';
+    ctx.font = '700 30px "DM Sans", sans-serif';
+    ctx.fillText(`#${row.position}`, pad + 18, y - 6);
+    ctx.fillStyle = '#f5f1ea';
+    ctx.font = '500 30px "DM Sans", sans-serif';
+    const suffix = `${row.you ? ' (tú)' : ''}${row.tied ? ' · empate' : ''}`;
+    // Reserva espacio para la puntuación a la derecha antes de recortar el alias.
+    const nameMaxWidth = W - pad * 2 - 90 - 150;
+    const alias = fitText(ctx, row.alias, nameMaxWidth - ctx.measureText(suffix).width);
+    ctx.fillText(`${alias}${suffix}`, pad + 90, y - 6);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#d7ff5f';
+    ctx.font = '700 30px "DM Sans", sans-serif';
+    ctx.fillText(`${row.score} pts`, W - pad - 18, y - 6);
+    ctx.textAlign = 'left';
+  }
+
+  // best answer
+  if (best) {
+    y += 80;
+    ctx.fillStyle = '#f5f1ea';
+    ctx.font = '700 30px "DM Sans", sans-serif';
+    ctx.fillText('LA RESPUESTA MÁS VOTADA', pad, y);
+    y += 24;
+    ctx.fillStyle = '#1f1b2b';
+    const boxH = 170;
+    roundRect(ctx, pad, y, W-pad*2, boxH, 18); ctx.fill();
+    ctx.fillStyle = '#b8b2c8';
+    ctx.font = '400 26px "DM Sans", sans-serif';
+    wrapText(ctx, best.question, pad+24, y+42, W-pad*2-48, 34, 2);
+    ctx.fillStyle = '#f5f1ea';
+    ctx.font = '700 34px "DM Sans", sans-serif';
+    wrapText(ctx, `«${best.answer}»`, pad+24, y+100, W-pad*2-48, 42, 2);
+    y += boxH;
+  }
+
+  // footer
+  ctx.fillStyle = '#b8b2c8';
+  ctx.font = '400 28px "DM Sans", sans-serif';
+  ctx.fillText('¿Te atreves? Entra y monta tu mesa.', pad, H - 90);
+  ctx.fillStyle = '#ff5ca8';
+  ctx.font = '700 28px "DM Sans", sans-serif';
+  ctx.fillText(url, pad, H - 52);
+
+  const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+  if (!blob) { flashNotice('No se pudo generar la imagen.'); return; }
+  const file = new File([blob], 'caos-en-la-mesa-resultado.png', { type: 'image/png' });
+
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ title: 'Resultado — Caos en la Mesa', text: resultShareText(winner, url), files: [file] });
+      return;
+    } catch { /* cancelado */ }
+  }
+  // fallback: download
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'caos-en-la-mesa-resultado.png';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  if (navigator.clipboard) navigator.clipboard.writeText(resultShareText(winner, url)).catch(() => {});
+  flashNotice('Imagen descargada. Texto copiado para pegar.');
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x:number,y:number,w:number,h:number,r:number){
+  ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let lo = 0; let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(text.slice(0, mid) + '…').width <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo > 0 ? text.slice(0, lo).trimEnd() + '…' : '';
+}
+function wrapText(ctx: CanvasRenderingContext2D, text:string,x:number,y:number,maxWidth:number,lineHeight:number,maxLines:number){
+  const words=text.split(' '); let line=''; let lines=0;
+  for(const word of words){
+    const test=line?line+' '+word:word;
+    if(ctx.measureText(test).width>maxWidth && line){ ctx.fillText(line,x,y); line=word; y+=lineHeight; lines++; if(lines>=maxLines-1) break; }
+    else line=test;
+  }
+  if(lines<maxLines) ctx.fillText(fitText(ctx, line, maxWidth), x, y);
 }
 function applyHost(outcome: HostOutcome) {
   hostAction.value = outcome.state;
@@ -1930,12 +2083,20 @@ function resetRatingFeedback(questionCardId: string | null) {
             <button class="copy-btn" @click="copyCode">Copiar</button>
           </div>
           <div class="invite-block">
-            <span class="code-label">ENLACE DE INVITACIÓN</span>
-            <div class="invite-row">
-              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
+            <span class="code-label">INVITA A LA MESA</span>
+            <p class="code-hint">Pásalo y que entren sin registro.</p>
+            <div class="share-actions">
+              <button class="cta share-btn" @click="shareInvite">{{ canNativeShare ? 'Compartir sala' : 'Compartir enlace' }}</button>
+              <a class="cta ghost share-btn" :href="whatsappUrl" target="_blank" rel="noopener noreferrer">WhatsApp</a>
               <button class="copy-btn" @click="copyInviteLink">Copiar enlace</button>
             </div>
-            <p class="code-hint">Quien abra el enlace entra directo a esta sala.</p>
+            <div class="invite-row">
+              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
+            </div>
+            <div v-if="qrDataUrl" class="qr-block">
+              <img :src="qrDataUrl" width="180" height="180" alt="QR para unirse a la sala" class="qr-img" />
+              <p class="code-hint">Escanéalo y entra directo a esta sala.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -2116,6 +2277,7 @@ function resetRatingFeedback(questionCardId: string | null) {
             <p class="muted-note">Tú decides cuándo: la revancha mantiene la configuración y el modo actuales.</p>
           </template>
           <p v-else class="muted-note waiting-host">Esperando a que el anfitrión inicie la revancha…</p>
+          <button class="cta ghost big full-mobile" @click="shareResultImage">Compartir resultado</button>
           <button class="cta ghost big full-mobile" @click="leave.request">Volver al inicio</button>
         </div>
       </template>
@@ -2577,6 +2739,11 @@ function resetRatingFeedback(questionCardId: string | null) {
 .invite-block { margin-top: 14px; display: grid; gap: 6px; }
 .invite-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .invite-url { flex: 1 1 220px; min-width: 0; background: rgba(0,0,0,.18); border: 1px dashed rgba(18,16,24,.45); border-radius: 10px; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; overflow-wrap: anywhere; }
+
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.share-btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.qr-block { margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.qr-img { border-radius: 12px; background: #fff; padding: 8px; width: 180px; height: 180px; }
 .lobby-layout { display: grid; gap: 20px; }
 .panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.6rem; }
