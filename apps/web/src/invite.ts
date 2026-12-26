@@ -5,7 +5,9 @@
  * apunten siempre al dominio público.
  */
 export function inviteLink(siteUrl: string, code: string): string {
-  const base = siteUrl.replace(/\/+$/, '');
+  let end = siteUrl.length;
+  while (end > 0 && siteUrl[end - 1] === '/') end--;
+  const base = siteUrl.slice(0, end);
   return `${base}/#/join/${code}`;
 }
 
