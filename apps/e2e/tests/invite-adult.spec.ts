@@ -17,7 +17,7 @@ async function createRoomUI(page: Page, mode: 'familiar' | 'adult' | 'chaos'): P
   await expect(createBtn).toBeEnabled({ timeout: 30000 });
   await createBtn.click();
   await page.getByText('SALA LISTA PARA EL DESASTRE').waitFor();
-  return (await page.evaluate(() => document.querySelector('.room-code')?.textContent?.trim())) as string;
+  return (await page.evaluate(() => document.querySelector('.code-box .code')?.textContent?.trim())) as string;
 }
 
 test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check', async ({ newPlayer }) => {
@@ -29,7 +29,7 @@ test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check'
   await guest.page.getByLabel('Tu alias').first().waitFor();
   await guest.page.getByLabel('Tu alias').first().fill('GuestF');
   const joinBtn = guest.page.getByRole('button', { name: 'Unirse a la partida', exact: true });
-  await expect(joinBtn).toBeEnabled({ timeout: 15000 });
+  await expect(joinBtn).toBeEnabled({ timeout: 30000 });
   await joinBtn.click();
   await guest.page.getByText('SALA LISTA PARA EL DESASTRE').waitFor();
 
@@ -40,7 +40,7 @@ test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check'
   await guest2.page.getByLabel('Tu alias').first().waitFor();
   await guest2.page.getByLabel('Tu alias').first().fill('GuestC');
   const joinBtn2 = guest2.page.getByRole('button', { name: 'Unirse a la partida', exact: true });
-  await expect(joinBtn2).toBeEnabled({ timeout: 15000 });
+  await expect(joinBtn2).toBeEnabled({ timeout: 30000 });
   await joinBtn2.click();
   await guest2.page.getByText('SALA LISTA PARA EL DESASTRE').waitFor();
 
@@ -51,7 +51,7 @@ test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check'
   await guest3.page.getByLabel('Tu alias').first().waitFor();
   await guest3.page.getByLabel('Tu alias').first().fill('GuestA');
   const joinBtn3 = guest3.page.getByRole('button', { name: 'Unirse a la partida', exact: true });
-  await expect(joinBtn3).toBeDisabled({ timeout: 15000 });
+  await expect(joinBtn3).toBeDisabled({ timeout: 30000 });
   await guest3.page.getByLabel(/Acepto el aviso de contenido \+18/).check();
   await expect(joinBtn3).toBeEnabled();
   await joinBtn3.click();

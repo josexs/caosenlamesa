@@ -2721,7 +2721,7 @@ function resetRatingFeedback(questionCardId: string | null) {
 .free-text { margin-top: 18px; max-width: 720px; }
 .textarea { min-height: 100px; resize: vertical; line-height: 1.5; }
 .char-count { color: var(--muted); font-size: .78rem; text-align: right; }
-.sticky-action { position: sticky; bottom: 0; z-index: 15; margin-top: 20px; padding: 12px 0 calc(8px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); }
+.sticky-action { position: sticky; bottom: 0; z-index: 25; margin-top: 20px; padding: 12px 0 calc(8px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); }
 .sticky-action-inner { background: rgba(31,27,43,.96); border: 1px solid rgba(255,255,255,.12); border-radius: 22px; padding: 14px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 -8px 30px rgba(0,0,0,.2); backdrop-filter: blur(8px); }
 .sticky-summary { min-width: 0; }
 .sticky-label { display: block; color: var(--muted); font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 4px; }
