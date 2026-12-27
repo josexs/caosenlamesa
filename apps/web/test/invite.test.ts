@@ -1,21 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inviteLink } from '../src/invite.js';
+import { inviteLink, inviteShareText, resultShareText, whatsappShareUrl } from '../src/invite.js';
 
-test('enlace de invitación: mismo formato que acepta la entrada', () => {
+test('enlace de invitación: usa URL canónica y formato /#/join/CODE', () => {
   assert.equal(
-    inviteLink('https://questions.example', '/', 'ABCD-12'),
-    'https://questions.example/#/join/ABCD-12',
+    inviteLink('https://caosenlamesa.app', 'ABCD-12'),
+    'https://caosenlamesa.app/#/join/ABCD-12',
   );
 });
 
-test('enlace de invitación: conserva origen, ruta base y puerto', () => {
+test('enlace de invitación: recorta barra final', () => {
   assert.equal(
-    inviteLink('http://localhost:5173', '/', 'CAOS-42'),
-    'http://localhost:5173/#/join/CAOS-42',
+    inviteLink('https://questions-web-zeta.vercel.app/', 'CAOS-42'),
+    'https://questions-web-zeta.vercel.app/#/join/CAOS-42',
   );
-  assert.equal(
-    inviteLink('https://host.tld', '/preview/', 'RISA-9'),
-    'https://host.tld/preview/#/join/RISA-9',
-  );
+});
+
+test('texto de invitación incluye modo, código y enlace', () => {
+  const t = inviteShareText('CAOS-42', 'Familiar', 'https://x.app/#/join/CAOS-42');
+  assert.match(t, /CAOS-42/);
+  assert.match(t, /Familiar/);
+  assert.match(t, /https:\/\/x\.app\/#\/join\/CAOS-42/);
+  assert.match(t, /sin registro/i);
+});
+
+test('whatsapp share url codifica el texto', () => {
+  const u = whatsappShareUrl('hola mundo');
+  assert.equal(u, 'https://wa.me/?text=hola%20mundo');
+});
+
+test('texto de resultado incluye ganador y enlace', () => {
+  const t = resultShareText('Ana', 'https://x.app');
+  assert.match(t, /Ana/);
+  assert.match(t, /https:\/\/x\.app/);
 });

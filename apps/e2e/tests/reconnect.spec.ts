@@ -39,7 +39,7 @@ test('E2E-R1 · recarga del anfitrión en el lobby conserva sala e identidad', a
     ana.page.getByRole('heading', { name: 'La mesa.' }),
   ).toBeVisible();
   await expectPlayerCount(ana.page, 2);
-  await expect(ana.page.getByText('ANFITRIÓN')).toBeVisible();
+  await expect(ana.page.getByText('ANFITRIÓN', { exact: true })).toBeVisible();
   await expectPlayerCount(beto.page, 2);
 });
 

@@ -66,7 +66,9 @@ import { createActionTimers } from './action-timers';
 import { useLeaveConfirmation } from './leave-confirmation';
 import { ratingScopeKey, shouldShowRating, type RatingValue } from './ratings';
 import { championTitle, championRows, featuredRounds, rankByScore, roundHasTie, standingRows, tallyRows, winnerRows } from './results';
-import { inviteLink } from './invite';
+import { inviteLink, inviteShareText, whatsappShareUrl, resultShareText } from './invite';
+import { qrToDataUrlAsync } from './qr';
+import { drawResultImage } from './result-image';
 import { bindAdminZoomLock, zoomLockAction } from './zoom-lock';
 import {
   REPLACED_CLOSE_CODE,
@@ -1490,19 +1492,86 @@ function leaveRoom() {
   resetRatingFeedback(null);
   view.value = 'home';
 }
-const inviteUrl = computed(() => (room.value ? inviteLink(window.location.origin, window.location.pathname, room.value.code) : ''));
+const inviteUrl = computed(() => (room.value ? inviteLink(appConfig.siteUrl, room.value.code) : ''));
+const inviteText = computed(() => (room.value ? inviteShareText(room.value.code, modeLabel.value, inviteUrl.value) : ''));
+const whatsappUrl = computed(() => (inviteText.value ? whatsappShareUrl(inviteText.value) : ''));
+const qrDataUrl = ref('');
+watch(inviteUrl, async (url) => {
+  if (!url) { qrDataUrl.value = ''; return; }
+  try { qrDataUrl.value = await qrToDataUrlAsync(url, { size: 220, margin: 2 }); }
+  catch { qrDataUrl.value = ''; }
+}, { immediate: true });
+const canNativeShare = computed(() => typeof navigator !== 'undefined' && typeof navigator.share === 'function');
 function copyCode() {
   if (!room.value) return;
-  const link = inviteUrl.value;
-  if (navigator.clipboard) navigator.clipboard.writeText(`${room.value.code} · ${link}`).catch(() => {});
-  flashNotice(`Código ${room.value.code} copiado. ¡Compártelo!`);
+  if (navigator.clipboard) navigator.clipboard.writeText(room.value.code).catch(() => {});
+  flashNotice(`Código ${room.value.code} copiado.`);
 }
-/** Enlace completo visible en el lobby: se copia tal cual, sin el código. */
 function copyInviteLink() {
   if (!inviteUrl.value) return;
   if (navigator.clipboard) navigator.clipboard.writeText(inviteUrl.value).catch(() => {});
-  flashNotice('Enlace de invitación copiado.');
+  flashNotice('Enlace copiado. Pégalo donde quieras.');
 }
+async function shareInvite() {
+  if (!inviteUrl.value) return;
+  if (canNativeShare.value) {
+    try {
+      await navigator.share({ title: 'Caos en la Mesa', text: inviteText.value, url: inviteUrl.value });
+      return;
+    } catch { /* cancelado o no soportado: fallback */ }
+  }
+  copyInviteLink();
+}
+
+function bestRoundAnswer(): { question: string; answer: string; votes: number } | null {
+  let best: { question: string; answer: string; votes: number } | null = null;
+  for (const r of (finalRounds.value || [])) {
+    for (const w of (r.winningAnswers || [])) {
+      if (!best || w.votes > best.votes) best = { question: r.questionText, answer: w.text, votes: w.votes };
+    }
+  }
+  return best;
+}
+
+async function shareResultImage() {
+  const winner = finalTitle.value || 'Ganador';
+  const standings = finalStandings.value || [];
+  const best = bestRoundAnswer();
+  const url = appConfig.siteUrl;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  drawResultImage(ctx, { winner, standings, best, url });
+
+  const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+  if (!blob) { flashNotice('No se pudo generar la imagen.'); return; }
+  const file = new File([blob], 'caos-en-la-mesa-resultado.png', { type: 'image/png' });
+
+  const shareText = resultShareText(winner, url);
+  try {
+    if (navigator.share && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ title: 'Resultado — Caos en la Mesa', text: shareText, files: [file] });
+      return;
+    }
+    downloadBlob(blob, 'caos-en-la-mesa-resultado.png');
+    navigator.clipboard?.writeText(shareText).catch(() => {});
+    flashNotice('Imagen descargada. Texto copiado para pegar.');
+  } catch { /* compartir cancelado o no disponible: fallback a descarga */ }
+  downloadBlob(blob, 'caos-en-la-mesa-resultado.png');
+  navigator.clipboard?.writeText(shareText).catch(() => {});
+  flashNotice('Imagen descargada. Texto copiado para pegar.');
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 function applyHost(outcome: HostOutcome) {
   hostAction.value = outcome.state;
   if (outcome.refresh) refreshMatch();
@@ -1930,12 +1999,20 @@ function resetRatingFeedback(questionCardId: string | null) {
             <button class="copy-btn" @click="copyCode">Copiar</button>
           </div>
           <div class="invite-block">
-            <span class="code-label">ENLACE DE INVITACIÓN</span>
-            <div class="invite-row">
-              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
+            <span class="code-label">INVITA A LA MESA</span>
+            <p class="code-hint">Pásalo y que entren sin registro.</p>
+            <div class="share-actions">
+              <button class="cta share-btn" @click="shareInvite">{{ canNativeShare ? 'Compartir sala' : 'Compartir enlace' }}</button>
+              <a class="cta ghost share-btn" :href="whatsappUrl" target="_blank" rel="noopener noreferrer">WhatsApp</a>
               <button class="copy-btn" @click="copyInviteLink">Copiar enlace</button>
             </div>
-            <p class="code-hint">Quien abra el enlace entra directo a esta sala.</p>
+            <div class="invite-row">
+              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
+            </div>
+            <div v-if="qrDataUrl" class="qr-block">
+              <img :src="qrDataUrl" width="180" height="180" alt="QR para unirse a la sala" class="qr-img" />
+              <p class="code-hint">Escanéalo y entra directo a esta sala.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -2116,6 +2193,7 @@ function resetRatingFeedback(questionCardId: string | null) {
             <p class="muted-note">Tú decides cuándo: la revancha mantiene la configuración y el modo actuales.</p>
           </template>
           <p v-else class="muted-note waiting-host">Esperando a que el anfitrión inicie la revancha…</p>
+          <button class="cta ghost big full-mobile" @click="shareResultImage">Compartir resultado</button>
           <button class="cta ghost big full-mobile" @click="leave.request">Volver al inicio</button>
         </div>
       </template>
@@ -2577,6 +2655,11 @@ function resetRatingFeedback(questionCardId: string | null) {
 .invite-block { margin-top: 14px; display: grid; gap: 6px; }
 .invite-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .invite-url { flex: 1 1 220px; min-width: 0; background: rgba(0,0,0,.18); border: 1px dashed rgba(18,16,24,.45); border-radius: 10px; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; overflow-wrap: anywhere; }
+
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.share-btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.qr-block { margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.qr-img { border-radius: 12px; background: #fff; padding: 8px; width: 180px; height: 180px; }
 .lobby-layout { display: grid; gap: 20px; }
 .panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.6rem; }
@@ -2638,7 +2721,7 @@ function resetRatingFeedback(questionCardId: string | null) {
 .free-text { margin-top: 18px; max-width: 720px; }
 .textarea { min-height: 100px; resize: vertical; line-height: 1.5; }
 .char-count { color: var(--muted); font-size: .78rem; text-align: right; }
-.sticky-action { position: sticky; bottom: 0; z-index: 15; margin-top: 20px; padding: 12px 0 calc(8px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); }
+.sticky-action { position: sticky; bottom: 0; z-index: 25; margin-top: 20px; padding: 12px 0 calc(8px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); }
 .sticky-action-inner { background: rgba(31,27,43,.96); border: 1px solid rgba(255,255,255,.12); border-radius: 22px; padding: 14px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 -8px 30px rgba(0,0,0,.2); backdrop-filter: blur(8px); }
 .sticky-summary { min-width: 0; }
 .sticky-label { display: block; color: var(--muted); font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 4px; }
