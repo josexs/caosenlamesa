@@ -128,15 +128,15 @@ function drawBestAnswer(ctx: Canvas2D, best: ResultImageBestAnswer, pad: number,
   ctx.fillText('LA RESPUESTA MÁS VOTADA', pad, y);
   const boxY = y + 24;
   ctx.fillStyle = '#1f1b2b';
-  const boxH = 170;
+  const boxH = 200;
   roundRect(ctx, pad, boxY, W - pad * 2, boxH, 18);
   ctx.fill();
   ctx.fillStyle = '#b8b2c8';
   ctx.font = '400 26px "DM Sans", sans-serif';
-  wrapText(ctx, best.question, pad + 24, boxY + 42, W - pad * 2 - 48, 34, 2);
+  wrapText(ctx, best.question, pad + 24, boxY + 40, W - pad * 2 - 48, 32, 2);
   ctx.fillStyle = '#f5f1ea';
   ctx.font = '700 34px "DM Sans", sans-serif';
-  wrapText(ctx, `«${best.answer}»`, pad + 24, boxY + 100, W - pad * 2 - 48, 42, 2);
+  wrapText(ctx, `«${best.answer}»`, pad + 24, boxY + 128, W - pad * 2 - 48, 42, 2);
 }
 
 function drawFooter(ctx: Canvas2D, url: string, pad: number, H: number): void {

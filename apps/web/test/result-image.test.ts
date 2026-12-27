@@ -99,3 +99,13 @@ test('drawResultImage: recorta nombres largos preservando sufijos', () => {
   assert.ok(withSuffix.endsWith('(tú) · empate'));
   assert.ok(withSuffix.startsWith('Ana') && withSuffix.includes('…'));
 });
+
+test('drawResultImage: la pregunta y la respuesta no se solapan', () => {
+  // Escala 30 px/carácter: la pregunta ocupa 2 líneas.
+  const wide = new FakeCtx(30);
+  drawResultImage(wide.asCtx(), input);
+  const idxQ = wide.fills.findIndex((f) => f.text.startsWith('¿Qué harías'));
+  const idxA = wide.fills.findIndex((f) => f.text.startsWith('«Respuesta') || f.text.startsWith('«Una respuesta'));
+  assert.ok(idxQ >= 0 && idxA > idxQ);
+  assert.ok(wide.fills[idxA]!.y - wide.fills[idxQ]!.y >= 80, 'separación insuficiente');
+});
