@@ -5,17 +5,22 @@ import { RoomSocket } from './ws';
 import { fetchHealth } from './health';
 import {
   FAILED_MESSAGE,
+  FALLBACK_DECK_INFO,
   HEALTH_TIMEOUT_MS,
   OFFLINE_ACTION_MESSAGE,
   WAKING_MESSAGE,
   bootDiagnosticCode,
   bootFailureMessage,
   createBackendBoot,
+  createWarmup,
   decideEntryAction,
   decideGameResume,
+  readDeckCache,
   reconnectResync,
   reconcileBootPhaseOnStatus,
+  resolveDeckInfo,
   settlePendingEntry,
+  writeDeckCache,
 } from './connection';
 import StudioAdmin from './admin/StudioAdmin.vue';
 import BrandLogo from './components/BrandLogo.vue';
@@ -225,7 +230,7 @@ const joinFromInvite = ref(false);
 const inviteRoomMode = ref<'familiar' | 'adult' | 'chaos' | null>(null);
 const createAdultConfirmed = ref(false);
 const createMode = ref<'familiar' | 'adult' | 'chaos'>('familiar');
-const deckInfo = ref<Array<{ mode: string; questions: number; answers: number }>>([]);
+const deckInfo = ref<Array<{ mode: string; questions: number; answers: number }>>(readDeckCache(localStorage) ?? []);
 const now = ref(Date.now());
 // Reloj del servidor: única fuente temporal de las cuentas atrás.
 const socket = new RoomSocket();
@@ -256,6 +261,10 @@ const backendBoot = createBackendBoot({
   connect: () => socket.connect(),
   onPhase: (p) => { if (bootPhase.value === 'connecting') bootPhase.value = p; },
 });
+
+// Warm-up no bloqueante: despierta Render al montar la app (portada, demo o
+// invitación), una sola vez por sesión y sin errores visibles.
+const warmBackendOnce = createWarmup(() => fetchHealth(appConfig.apiUrl, HEALTH_TIMEOUT_MS));
 
 const form = reactive({ alias: '', code: '', maxPlayers: 10, rounds: 10, handSize: 7, answerSeconds: 60, voteSeconds: 30 });
 // Arranque del juego idempotente: el mismo ciclo sirve para la entrada normal y
@@ -565,7 +574,8 @@ function applyInviteHash(): boolean {
 
 const isHost = computed(() => !!room.value && !!me.value && room.value.hostPlayerId === me.value.playerId);
 const connectedPlayers = computed(() => room.value?.players.filter((p) => p.connectionStatus === 'connected') ?? []);
-const deckForMode = computed(() => deckInfo.value.find((d) => d.mode === createMode.value) ?? null);
+const effectiveDeckInfo = computed(() => resolveDeckInfo(deckInfo.value, localStorage));
+const deckForMode = computed(() => effectiveDeckInfo.value.find((d) => d.mode === createMode.value) ?? null);
 const maxRounds = computed(() => {
   const questions = deckForMode.value?.questions ?? 30;
   return Math.max(1, Math.min(15, questions));
@@ -586,7 +596,7 @@ const configDraft = reactive<RoomConfig>({
   maxPlayers: 10, rounds: 10, handSize: 7, answerSeconds: 60, voteSeconds: 30,
   resultsSeconds: 8, mode: 'familiar', adultHostConfirmed: false,
 });
-const deckForDraftMode = computed(() => deckInfo.value.find((d) => d.mode === configDraft.mode) ?? null);
+const deckForDraftMode = computed(() => effectiveDeckInfo.value.find((d) => d.mode === configDraft.mode) ?? null);
 const draftMaxRounds = computed(() => {
   const questions = deckForDraftMode.value?.questions ?? 30;
   return Math.max(1, Math.min(15, questions));
@@ -915,7 +925,10 @@ socket.on((msg) => {
     return;
   }
   if (msg.type === 'match.deck_info') {
-    if (Array.isArray(msg.payload?.decks)) deckInfo.value = msg.payload.decks;
+    if (Array.isArray(msg.payload?.decks)) {
+      deckInfo.value = msg.payload.decks;
+      writeDeckCache(localStorage, msg.payload.decks);
+    }
     return;
   }
   if (msg.type === 'match.rating_confirmed') {
@@ -1059,7 +1072,7 @@ socket.on((msg) => {
 
 const bootErrorCode = ref<string | null>(null);
 let bootAutoRetryTimer: number | null = null;
-let bootAttempts = 0;
+const bootAttempts = ref(0);
 let bootStartedAt = 0;
 const BOOT_AUTO_RETRY_MS = [3000, 5000, 8000, 13000, 20000];
 
@@ -1069,11 +1082,19 @@ function clearBootAutoRetry() {
 
 function scheduleBootAutoRetry() {
   clearBootAutoRetry();
-  if (bootAttempts >= 10) return; // tras varios intentos, queda el botón manual
-  const delay = BOOT_AUTO_RETRY_MS[Math.min(bootAttempts - 1, BOOT_AUTO_RETRY_MS.length - 1)] ?? 20000;
+  if (bootAttempts.value >= 10) {
+    // Tras muchos intentos dejamos el botón manual visible, pero ya se ha
+    // reintentado automáticamente (no fue el único recurso a los 90 s).
+    bootPhase.value = 'failed';
+    return;
+  }
+  const delay = BOOT_AUTO_RETRY_MS[Math.min(bootAttempts.value - 1, BOOT_AUTO_RETRY_MS.length - 1)] ?? 20000;
+  // Mantener estado visible de espera (con código de diagnóstico) mientras el
+  // reintento automático llega; no dejar un callejón sin salida.
+  bootPhase.value = 'waking';
   bootAutoRetryTimer = window.setTimeout(() => {
     bootAutoRetryTimer = null;
-    if (socket.connected || bootPhase.value === 'connecting' || bootPhase.value === 'waking') return;
+    if (socket.connected || bootPhase.value === 'connecting') return;
     void ensureSocket().then(afterBootReady);
   }, delay);
 }
@@ -1103,12 +1124,12 @@ async function ensureSocket() {
     bootPhase.value = 'ready';
     connected.value = true;
     bootErrorCode.value = null;
-    bootAttempts = 0; bootStartedAt = 0;
+    bootAttempts.value = 0; bootStartedAt = 0;
     clearBootAutoRetry();
     return;
   }
   clearBootAutoRetry();
-  bootAttempts += 1;
+  bootAttempts.value += 1;
   if (bootStartedAt === 0) bootStartedAt = Date.now();
   bootPhase.value = 'connecting';
   try {
@@ -1116,18 +1137,27 @@ async function ensureSocket() {
     bootPhase.value = 'ready';
     connected.value = true;
     bootErrorCode.value = null;
-    bootAttempts = 0; bootStartedAt = 0;
+    bootAttempts.value = 0; bootStartedAt = 0;
     clearBootAutoRetry();
   } catch {
-    bootPhase.value = 'failed';
     connected.value = false;
-    bootErrorCode.value = bootDiagnosticCode(bootAttempts, Date.now() - bootStartedAt);
+    bootErrorCode.value = bootDiagnosticCode(bootAttempts.value, Date.now() - bootStartedAt);
+    const coldStart = !backendBoot.ready;
     scheduleBootAutoRetry();
+    if (!coldStart) {
+      // El servidor ya respondió /health: el fallo es de WebSocket/conexión,
+      // no de arranque en frío. Se muestra error visible pero el reintento
+      // automático sigue programado.
+      bootPhase.value = 'failed';
+    }
   }
 }
 
 function retryConnection() {
-  if (bootPhase.value === 'connecting' || bootPhase.value === 'waking') return;
+  if (bootPhase.value === 'connecting') return;
+  // Durante la espera entre reintentos automáticos (waking + timer pendiente)
+  // se permite forzar un reintento manual; si hay sondeo en curso, no.
+  if (bootPhase.value === 'waking' && bootAutoRetryTimer === null) return;
   error.value = null;
   bootErrorCode.value = null;
   clearBootAutoRetry();
@@ -1257,6 +1287,9 @@ async function resumeGameSession() {
 }
 
 onMounted(async () => {
+  // Warm-up no bloqueante (deduplicado): despierta Render desde la primera
+  // carga en portada, demo o enlace de invitación sin bloquear navegación.
+  void warmBackendOnce();
   clockPingTimer = window.setInterval(() => clockSync.ping(), 25_000);
   // Aceptar también la ruta /admin (además del hash #/admin): los
   // despliegues estáticos y el dev server sirven index.html aquí.
@@ -1731,7 +1764,7 @@ function resetRatingFeedback(questionCardId: string | null) {
 
     <p v-if="error" class="banner error-banner" role="alert">{{ error }} <button class="link-btn" @click="error = null">cerrar</button></p>
     <p v-else-if="bootPhase === 'failed'" class="banner error-banner" role="alert">{{ bootErrorCode ? bootFailureMessage(bootErrorCode) : FAILED_MESSAGE }} <button class="link-btn" @click="retryConnection">Reintentar ahora</button></p>
-    <p v-else-if="bootPhase === 'waking'" class="banner info-banner" role="status">{{ WAKING_MESSAGE }}<span v-if="bootErrorCode" class="diag-code"> ({{ bootErrorCode }})</span></p>
+    <p v-else-if="bootPhase === 'waking'" class="banner info-banner" role="status" aria-live="polite">{{ WAKING_MESSAGE }}<span v-if="bootAttempts > 1" class="diag-code"> (intento {{ bootAttempts }}…)</span><span v-if="bootErrorCode" class="diag-code"> ({{ bootErrorCode }})</span> <button class="link-btn" type="button" @click="retryConnection">Reintentar ahora</button></p>
     <p v-else-if="!connected && !showTabConflict && bootPhase !== 'connecting'" class="banner warn-banner" role="status">Sin conexión con el servidor. Reintentando…</p>
     <output v-if="pendingEntry" class="banner info-banner">
       {{ pendingEntry === 'create' ? 'En cuanto el servidor esté listo, se creará la sala.' : 'En cuanto el servidor esté listo, entrarás en la partida.' }}

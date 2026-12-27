@@ -3,20 +3,26 @@ import assert from 'node:assert/strict';
 import {
   BackendUnreachableError,
   FAILED_MESSAGE,
+  FALLBACK_DECK_INFO,
   MAX_WAIT_MS,
   OFFLINE_ACTION_MESSAGE,
   WAKING_AFTER_MS,
   WAKING_MESSAGE,
+  backoffDelayMs,
   bootDiagnosticCode,
   bootFailureMessage,
   createBackendBoot,
+  createWarmup,
   decideEntryAction,
   decideGameResume,
   isRecoverableOfflineError,
   phaseForElapsed,
+  readDeckCache,
   reconcileBootPhaseOnStatus,
   reconnectResync,
+  resolveDeckInfo,
   settlePendingEntry,
+  writeDeckCache,
 } from '../src/connection.js';
 
 /** Virtual clock: deterministic sleeps without real waiting. */
@@ -277,14 +283,17 @@ test('12. error offline recuperable: solo se limpia el aviso de conexión', () =
 
 // --- Fases visuales y presupuesto ---
 
-test('13. fase visual: connecting → waking según el tiempo; mensajes claros', () => {
+test('13. fase visual: connecting → waking según el tiempo; mensajes claros y honestos', () => {
   assert.equal(phaseForElapsed(0), 'connecting');
   assert.equal(phaseForElapsed(WAKING_AFTER_MS - 1), 'connecting');
   assert.equal(phaseForElapsed(WAKING_AFTER_MS), 'waking');
   assert.equal(phaseForElapsed(60_000), 'waking');
   assert.match(WAKING_MESSAGE, /Preparando la partida/);
   assert.match(WAKING_MESSAGE, /despertar|servidor/i);
-  assert.ok(FAILED_MESSAGE.includes('Reintentar'));
+  // Sin promesa de segundos exactos: rango honesto.
+  assert.doesNotMatch(WAKING_MESSAGE, /\b\d+\s*s\b/i);
+  assert.match(WAKING_MESSAGE, /minuto/i);
+  assert.match(FAILED_MESSAGE, /reintent/i);
   assert.ok(OFFLINE_ACTION_MESSAGE.length > 0);
 });
 
@@ -296,9 +305,11 @@ test('13b. código y mensaje de diagnóstico de boot son explícitos', () => {
   assert.match(msg, /BOOT-2-30s/);
 });
 
-test('14. presupuesto por defecto: margen para un arranque en frío (~1 min) sin ser infinito', () => {
-  assert.ok(MAX_WAIT_MS >= 60_000, `MAX_WAIT_MS=${MAX_WAIT_MS}`);
-  assert.ok(MAX_WAIT_MS <= 120_000, `MAX_WAIT_MS=${MAX_WAIT_MS}`);
+test('14. presupuesto por defecto: margen amplio para arranque en frío, nunca callejón a los 90 s', () => {
+  // Render Free puede tardar 30 s–2 min y a veces más: el presupuesto no se
+  // agota a los 90 s (el fallo reportado) pero sigue acotado.
+  assert.ok(MAX_WAIT_MS > 120_000, `MAX_WAIT_MS=${MAX_WAIT_MS}`);
+  assert.ok(MAX_WAIT_MS <= 600_000, `MAX_WAIT_MS=${MAX_WAIT_MS}`);
 });
 
 test('15. reconciliación de boot: un online real promueve a ready; la caída posterior conserva ready', () => {
@@ -350,4 +361,71 @@ test('18. intención encolada: espera al arranque y se ejecuta una sola vez', ()
   assert.deepEqual(settlePendingEntry('join', 'ready', true, false), { run: 'join', next: null });
   // Sin intención no se ejecuta nada.
   assert.deepEqual(settlePendingEntry(null, 'ready', true, false), { run: null, next: null });
+});
+
+test('17. warm-up se dispara una vez y deduplica entre rutas/llamadas', async () => {
+  let calls = 0;
+  const warm = createWarmup(async () => { calls += 1; });
+  await Promise.all([warm(), warm(), warm()]);
+  assert.equal(calls, 1);
+  await warm();
+  assert.equal(calls, 1);
+});
+
+test('18. warm-up no propaga fallos (el boot real reintenta)', async () => {
+  let calls = 0;
+  const warm = createWarmup(async () => { calls += 1; throw new Error('offline'); });
+  await assert.doesNotReject(() => warm());
+  await warm(); // deduplicado aunque haya fallado: no martillea
+  assert.equal(calls, 1);
+});
+
+test('19. backoff exponencial con jitter acotado', () => {
+  const a = backoffDelayMs(1, () => 0);   // min jitter
+  const b = backoffDelayMs(1, () => 1);   // max jitter
+  const c = backoffDelayMs(4, () => 0.5);
+  assert.ok(a >= 250 && a <= 1500, `a=${a}`);
+  assert.ok(b >= a && b <= 1500, `b=${b}`);
+  assert.ok(c > b, `c=${c}`);
+});
+
+test('20. mazo de respaldo: usa dato real, si no caché, si no constante segura', () => {
+  const mem = (() => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } };
+  })();
+  const live = [{ mode: 'familiar', questions: 12, answers: 20 }];
+  assert.deepEqual(resolveDeckInfo(live, mem), live);
+  assert.deepEqual(resolveDeckInfo([], mem), FALLBACK_DECK_INFO);
+  writeDeckCache(mem, live);
+  assert.deepEqual(resolveDeckInfo([], mem), live);
+  assert.deepEqual(resolveDeckInfo(null, mem), live);
+});
+
+test('21. caché de mazo ignora basura y no rompe sin almacenamiento', () => {
+  const bad = { getItem: () => '{nope', setItem: () => { throw new Error('no'); } };
+  assert.equal(readDeckCache(bad), null);
+  assert.doesNotThrow(() => writeDeckCache(bad, FALLBACK_DECK_INFO));
+  assert.deepEqual(resolveDeckInfo(null, bad), FALLBACK_DECK_INFO);
+});
+
+test('22. boot reintenta hasta éxito tras fallos simulados (sin rendirse a los 90 s)', async () => {
+  const vt = virtualTime();
+  let probes = 0;
+  const boot = createBackendBoot({
+    probe: () => {
+      probes += 1;
+      // Falla durante ~100 s simulados (más que el antiguo límite de 90 s) y luego despierta.
+      return vt.elapsed() < 100_000 ? Promise.reject(new Error('suspended')) : Promise.resolve('ok');
+    },
+    connect: () => Promise.resolve(),
+    now: vt.now,
+    sleep: vt.sleep,
+    random: () => 0.5,
+    maxWaitMs: 300_000,
+  });
+  await boot.boot();
+  assert.equal(boot.ready, true);
+  assert.ok(vt.elapsed() >= 100_000, `elapsed=${vt.elapsed()}`);
+  assert.ok(probes > 3);
 });
