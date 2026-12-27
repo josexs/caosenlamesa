@@ -40,17 +40,24 @@ export function reconnectResync(
 /** Per-attempt WebSocket handshake budget (matches RoomSocket default). */
 export const CONNECT_TIMEOUT_MS = 8_000;
 /** HTTP /health probe budget: long enough for a waking backend, bounded. */
-export const HEALTH_TIMEOUT_MS = 30_000;
+export const HEALTH_TIMEOUT_MS = 60_000;
 /** After this long without a connection, tell the user the backend is waking. */
 export const WAKING_AFTER_MS = 6_000;
-/** Give up the boot sequence after this long (caller shows a retry). */
-export const MAX_WAIT_MS = 90_000;
+/**
+ * Límite amplio de la secuencia de sondeo. Render Free suele tardar entre
+ * medio minuto y un par de minutos en despertar (a veces más bajo carga): el
+ * presupuesto cubre ese margen con holgura y nunca deja al visitante en un
+ * callejón sin salida a los 90 s; si se agota, la capa de UI sigue
+ * reintentando automáticamente.
+ */
+export const MAX_WAIT_MS = 300_000;
 
-export const WAKING_MESSAGE = 'Preparando la partida… El servidor puede tardar unos segundos en despertar.';
+export const WAKING_MESSAGE =
+  'Preparando la partida… El servidor se está despertando; la primera carga puede tardar entre medio minuto y un par de minutos, a veces más.';
 export const OFFLINE_ACTION_MESSAGE =
   'Aún estamos conectando con el servidor. Espera a que desaparezca este aviso e inténtalo de nuevo.';
 export const FAILED_MESSAGE =
-  'No se pudo contactar con el servidor tras varios intentos. Comprueba tu conexión y pulsa Reintentar.';
+  'No se pudo contactar con el servidor tras varios intentos. Seguimos reintentando automáticamente. Comprueba tu conexión si tarda demasiado.';
 
 export function bootFailureMessage(code: string): string {
   return `No se pudo contactar con el servidor. Se reintentará automáticamente. Si sigue fallando, comprueba tu conexión. (Código: ${code})`;
@@ -168,6 +175,8 @@ export interface BackendBootDeps {
   connect: () => Promise<void>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Inyectable para tests; por defecto Math.random. */
+  random?: () => number;
   onPhase?: (phase: 'connecting' | 'waking') => void;
   maxWaitMs?: number;
 }
@@ -183,7 +192,79 @@ export interface BackendBoot {
   readonly ready: boolean;
 }
 
-const BACKOFF_MS = [1000, 2000, 4000, 8000];
+const BACKOFF_MS = [1000, 2000, 4000, 8000, 12000];
+
+/** Backoff exponencial con jitter (±25%) para no martillear al despertar. */
+export function backoffDelayMs(attempt: number, random: () => number = Math.random): number {
+  const base = BACKOFF_MS[Math.min(Math.max(0, attempt - 1), BACKOFF_MS.length - 1)] ?? 12000;
+  const jitter = 0.75 + random() * 0.5; // 0.75..1.25
+  return Math.max(250, Math.round(base * jitter));
+}
+
+/**
+ * Warm-up de deduplicación por sesión: dispara el sondeo como mucho una vez.
+ * Los fallos se silencian (el boot real reintenta); nunca bloquea la UI.
+ */
+export function createWarmup(probe: () => Promise<unknown>): () => Promise<void> {
+  let done: Promise<void> | null = null;
+  return () => {
+    if (!done) {
+      done = Promise.resolve()
+        .then(() => probe())
+        .then(() => undefined)
+        .catch(() => undefined);
+    }
+    return done;
+  };
+}
+
+export interface DeckInfoEntry { mode: string; questions: number; answers: number; }
+
+/** Respaldo conservador: el servidor revalida al arrancar. Permite crear sala sin esperar al mazo real. */
+export const FALLBACK_DECK_INFO: DeckInfoEntry[] = [
+  { mode: 'familiar', questions: 30, answers: 30 },
+  { mode: 'adult', questions: 30, answers: 30 },
+  { mode: 'chaos', questions: 30, answers: 30 },
+];
+
+const DECK_CACHE_KEY = 'party.deckInfo.v1';
+
+function isDeckInfoEntry(v: unknown): v is DeckInfoEntry {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as Record<string, unknown>;
+  return typeof r.mode === 'string' && typeof r.questions === 'number' && typeof r.answers === 'number';
+}
+
+export function readDeckCache(storage: Pick<Storage, 'getItem'>): DeckInfoEntry[] | null {
+  try {
+    const raw = storage.getItem(DECK_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const decks = parsed.filter(isDeckInfoEntry);
+    return decks.length > 0 ? decks : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeDeckCache(storage: Pick<Storage, 'setItem'>, decks: DeckInfoEntry[]): void {
+  try {
+    const safe = decks.filter(isDeckInfoEntry);
+    if (safe.length > 0) storage.setItem(DECK_CACHE_KEY, JSON.stringify(safe));
+  } catch {
+    // almacenamiento no disponible
+  }
+}
+
+/** Mazo efectivo: dato real > caché local > respaldo conservador. */
+export function resolveDeckInfo(
+  live: DeckInfoEntry[] | null | undefined,
+  storage: Pick<Storage, 'getItem'>,
+): DeckInfoEntry[] {
+  if (Array.isArray(live) && live.length > 0) return live;
+  return readDeckCache(storage) ?? FALLBACK_DECK_INFO;
+}
 
 /**
  * Wake the backend over HTTP with bounded backoff, then open the WebSocket.
@@ -193,6 +274,7 @@ const BACKOFF_MS = [1000, 2000, 4000, 8000];
 export function createBackendBoot(deps: BackendBootDeps): BackendBoot {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const random = deps.random ?? Math.random;
   const maxWaitMs = deps.maxWaitMs ?? MAX_WAIT_MS;
   let inFlight: Promise<void> | null = null;
   let ready = false;
@@ -219,7 +301,7 @@ export function createBackendBoot(deps: BackendBootDeps): BackendBoot {
       }
       const left = maxWaitMs - elapsed;
       if (left <= 0) throw new BackendUnreachableError();
-      const step = BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)] ?? 8000;
+      const step = backoffDelayMs(attempt, random);
       await sleep(Math.min(step, left));
     }
   }
