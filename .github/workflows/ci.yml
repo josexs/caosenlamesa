@@ -44,7 +44,7 @@ jobs:
         run: npm ci
 
       - name: Typecheck
-        run: npm run typecheck
+        run: npm run typecheck:ci
 
       # Esta ejecución genera los LCOV que consume SonarCloud.
       # Sustituye a npm run test: la suite se ejecuta una sola vez por PR.
