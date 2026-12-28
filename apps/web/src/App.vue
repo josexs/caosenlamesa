@@ -2832,8 +2832,8 @@ function resetRatingFeedback(questionCardId: string | null) {
 }
 .next-panel h3 { font-family: 'Bricolage Grotesque', sans-serif; font-size: 2rem; margin: 6px 0 8px; }
 .next-panel .cta { margin-top: 14px; }
-.footer { position: relative; z-index: 1; padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); max-width: 1180px; margin: 0 auto; display: flex; gap: 16px; justify-content: space-between; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
-.footer-links { display: flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; }
+.footer { position: relative; z-index: 1; pointer-events: none; padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); max-width: 1180px; margin: 0 auto; display: flex; gap: 16px; justify-content: space-between; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
+.footer-links { pointer-events: auto; display: flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; }
 .footer-link { background: none; border: 0; color: inherit; font: inherit; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .footer-link:hover, .footer-link:focus-visible { color: var(--ink); }
 .legal-modal { max-height: min(82vh, 720px); overflow: auto; }
