@@ -291,6 +291,12 @@ function normalizeFreeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** Matches the former /<[^>]+>/ check without a backtracking expression. */
+function containsAngleBracketSequence(text: string): boolean {
+  const open = text.indexOf('<');
+  return open >= 0 && text.indexOf('>', open + 1) > open + 1;
+}
+
 export function createMatch(input: {
   id: string;
   roomId: string;
@@ -428,7 +434,7 @@ export function submitAnswer(state: MatchState, input: SubmitAnswerInput): Match
     const text = normalizeFreeText(input.text ?? '');
     if (!text) throw new DomainError('INVALID_TEXT', 'El texto no puede estar vacío.');
     if (text.length > MAX_FREE_TEXT_LENGTH) throw new DomainError('INVALID_TEXT', `El texto excede ${MAX_FREE_TEXT_LENGTH} caracteres.`);
-    if (/<[^>]+>/.test(text) || /[\u0000-\u001F\u007F]/.test(text)) {
+    if (containsAngleBracketSequence(text) || /[\u0000-\u001F\u007F]/.test(text)) {
       // Reject obvious HTML/control chars; rendering must still escape output.
       throw new DomainError('INVALID_TEXT', 'El texto contiene caracteres no permitidos.');
     }
