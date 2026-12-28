@@ -83,7 +83,7 @@ export function reconcileBootPhaseOnStatus(
   online: boolean,
 ): BootPhase {
   if (online) return 'ready';
-  return current;
+  return _current;
 }
 
 export class BackendUnreachableError extends Error {
