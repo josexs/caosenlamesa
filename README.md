@@ -10,6 +10,8 @@
 
 <p align="center">
   <a href="https://github.com/josexs/questions-app/actions/workflows/ci.yml"><img src="https://github.com/josexs/questions-app/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://sonarcloud.io/project/overview?id=josexs_question-app"><img src="https://sonarcloud.io/api/project_badges/measure?project=josexs_question-app&metric=alert_status" alt="Quality Gate Status"></a>
+  <a href="https://sonarcloud.io/project/overview?id=josexs_question-app"><img src="https://sonarcloud.io/api/project_badges/measure?project=josexs_question-app&metric=coverage" alt="Coverage"></a>
 </p>
 
 <p align="center">
