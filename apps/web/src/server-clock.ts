@@ -130,7 +130,7 @@ export interface ClockMessage {
 
 function serverTimeOf(payload: unknown): number {
   const raw = (payload as { serverTime?: unknown } | null)?.serverTime;
-  return typeof raw === 'string' ? Date.parse(raw) : NaN;
+  return typeof raw === 'string' ? Date.parse(raw) : Number.NaN;
 }
 
 /**

@@ -1293,7 +1293,9 @@ onMounted(async () => {
   clockPingTimer = window.setInterval(() => clockSync.ping(), 25_000);
   // Aceptar también la ruta /admin (además del hash #/admin): los
   // despliegues estáticos y el dev server sirven index.html aquí.
-  if (window.location.pathname.replace(/\/+$/, '').endsWith('/admin')) {
+  let currentPath = window.location.pathname;
+  while (currentPath.length > 1 && currentPath.endsWith('/')) currentPath = currentPath.slice(0, -1);
+  if (currentPath.endsWith('/admin')) {
     window.location.hash = '#/admin';
   }
   if (window.location.hash === '#/admin') {
@@ -1803,16 +1805,16 @@ function resetRatingFeedback(questionCardId: string | null) {
             <button class="cta ghost full-mobile" @click="goDemo">Probar una ronda (demo)</button>
             <div class="join-card">
               <p class="join-title">¿Tienes código?</p>
-              <label class="field compact-field">
+              <label class="field compact-field" for="join-room-code">
                 <span>Código de sala</span>
-                <input v-model="form.code" class="input code-input-full" placeholder="Ej: K7M2PQ" maxlength="10" autocomplete="off" />
+                <input id="join-room-code" v-model="form.code" class="input code-input-full" placeholder="Ej: K7M2PQ" maxlength="10" autocomplete="off" />
               </label>
-              <label class="field compact-field">
+              <label class="field compact-field" for="join-alias">
                 <span>Tu alias</span>
-                <input v-model="form.alias" class="input" placeholder="Ej: La Tía del Tupper" maxlength="16" />
+                <input id="join-alias" v-model="form.alias" class="input" placeholder="Ej: La Tía del Tupper" maxlength="16" />
               </label>
-              <label class="check small-check">
-                <input type="checkbox" v-model="joinAdultAccepted" />
+              <label class="check small-check" for="join-adult-accepted">
+                <input id="join-adult-accepted" type="checkbox" v-model="joinAdultAccepted" />
                 <span>Acepto el aviso de contenido +18 (solo necesario en salas Adulto).</span>
               </label>
               <button class="cta ghost full-mobile" :disabled="loading || !form.code.trim() || !form.alias.trim() || (joinFromInvite && inviteRoomMode !== 'familiar' && inviteRoomMode !== 'chaos' && !joinAdultAccepted)" @click="joinRoom()">Unirse a la partida</button>
@@ -1951,9 +1953,9 @@ function resetRatingFeedback(questionCardId: string | null) {
       </div>
       <div class="create-layout">
         <div class="panel">
-          <label class="field">
+          <label class="field" for="create-alias">
             <span>Tu alias (anfitrión)</span>
-            <input v-model="form.alias" class="input" maxlength="16" placeholder="Ej: La Tía del Tupper" />
+            <input id="create-alias" v-model="form.alias" class="input" maxlength="16" placeholder="Ej: La Tía del Tupper" />
           </label>
           <div class="field">
             <span>Modo de juego</span>
@@ -1972,7 +1974,7 @@ function resetRatingFeedback(questionCardId: string | null) {
           <div v-if="createMode === 'adult'" class="adult-warning">
             <strong>🔞 Modo Adulto (+18)</strong>
             <p>Solo para personas mayores de 18 años. Cada participante deberá aceptar el aviso antes de jugar.</p>
-            <label class="check"><input type="checkbox" v-model="createAdultConfirmed" /> <span>Confirmo que esta partida es para mayores de 18.</span></label>
+            <label class="check" for="create-adult-confirmed"><input id="create-adult-confirmed" type="checkbox" v-model="createAdultConfirmed" /> <span>Confirmo que esta partida es para mayores de 18.</span></label>
           </div>
           <div class="sliders">
             <p class="muted-note deck-hint" v-if="deckForMode">Mazo {{ { familiar: 'Familiar', adult: 'Adulto', chaos: 'Caos' }[createMode] }}: {{ deckForMode.questions }} unidades publicadas. Los límites se ajustan a lo que el mazo puede ofrecer.</p>
@@ -1980,21 +1982,21 @@ function resetRatingFeedback(questionCardId: string | null) {
             <p class="muted-note deck-hint" v-else-if="bootPhase === 'waking' || bootPhase === 'connecting'">Despertando el servidor para cargar el mazo…</p>
             <p class="muted-note deck-hint" v-else>Cargando tamaño del mazo…</p>
             <p v-if="deckForMode && deckForMode.questions === 0" class="muted-note deck-hint">⚠️ Sin unidades publicadas para este modo: publica desde Content Studio antes de jugar.</p>
-            <label class="field">
+            <label class="field" for="create-max-players">
               <div class="field-row"><span>Máx. jugadores</span><strong class="value">{{ form.maxPlayers }}</strong></div>
-              <input type="range" min="2" max="10" v-model.number="form.maxPlayers" class="range" />
+              <input id="create-max-players" type="range" min="2" max="10" v-model.number="form.maxPlayers" class="range" />
             </label>
-            <label class="field">
+            <label class="field" for="create-rounds">
               <div class="field-row"><span>Rondas</span><strong class="value">{{ form.rounds }}</strong></div>
-              <input type="range" min="1" :max="maxRounds" v-model.number="form.rounds" class="range" />
+              <input id="create-rounds" type="range" min="1" :max="maxRounds" v-model.number="form.rounds" class="range" />
             </label>
-            <label class="field">
+            <label class="field" for="create-answer-seconds">
               <div class="field-row"><span>Tiempo para responder</span><strong class="value">{{ form.answerSeconds }}s</strong></div>
-              <input type="range" min="15" max="90" step="5" v-model.number="form.answerSeconds" class="range" />
+              <input id="create-answer-seconds" type="range" min="15" max="90" step="5" v-model.number="form.answerSeconds" class="range" />
             </label>
-            <label class="field">
+            <label class="field" for="create-vote-seconds">
               <div class="field-row"><span>Tiempo para votar</span><strong class="value">{{ form.voteSeconds }}s</strong></div>
-              <input type="range" min="10" max="45" step="5" v-model.number="form.voteSeconds" class="range" />
+              <input id="create-vote-seconds" type="range" min="10" max="45" step="5" v-model.number="form.voteSeconds" class="range" />
             </label>
           </div>
           <button class="cta big full-mobile" :disabled="loading || !form.alias.trim()" @click="createRoom">
@@ -2098,28 +2100,28 @@ function resetRatingFeedback(questionCardId: string | null) {
           <div v-if="configDraft.mode === 'adult'" class="adult-warning">
             <strong>🔞 Modo Adulto (+18)</strong>
             <p>Solo para mayores de 18. Cada participante deberá aceptar el aviso.</p>
-            <label class="check"><input type="checkbox" v-model="configDraft.adultHostConfirmed" :disabled="savingConfig" /> <span>Confirmo que esta partida es para mayores de 18.</span></label>
+            <label class="check" for="config-adult-confirmed"><input id="config-adult-confirmed" type="checkbox" v-model="configDraft.adultHostConfirmed" :disabled="savingConfig" /> <span>Confirmo que esta partida es para mayores de 18.</span></label>
           </div>
           <p class="muted-note deck-hint" v-if="deckForDraftMode">Mazo {{ { familiar: 'Familiar', adult: 'Adulto', chaos: 'Caos' }[configDraft.mode] }}: {{ deckForDraftMode.questions }} unidades publicadas.</p>
-          <label class="field">
+          <label class="field" for="config-max-players">
             <div class="field-row"><span>Máx. jugadores</span><strong class="value">{{ configDraft.maxPlayers }}</strong></div>
-            <input type="range" min="2" max="10" v-model.number="configDraft.maxPlayers" class="range" :disabled="savingConfig" />
+            <input id="config-max-players" type="range" min="2" max="10" v-model.number="configDraft.maxPlayers" class="range" :disabled="savingConfig" />
           </label>
-          <label class="field">
+          <label class="field" for="config-rounds">
             <div class="field-row"><span>Rondas</span><strong class="value">{{ configDraft.rounds }}</strong></div>
-            <input type="range" min="1" :max="draftMaxRounds" v-model.number="configDraft.rounds" class="range" :disabled="savingConfig" />
+            <input id="config-rounds" type="range" min="1" :max="draftMaxRounds" v-model.number="configDraft.rounds" class="range" :disabled="savingConfig" />
           </label>
-          <label class="field">
+          <label class="field" for="config-answer-seconds">
             <div class="field-row"><span>Tiempo para responder</span><strong class="value">{{ configDraft.answerSeconds }}s</strong></div>
-            <input type="range" min="15" max="90" step="5" v-model.number="configDraft.answerSeconds" class="range" :disabled="savingConfig" />
+            <input id="config-answer-seconds" type="range" min="15" max="90" step="5" v-model.number="configDraft.answerSeconds" class="range" :disabled="savingConfig" />
           </label>
-          <label class="field">
+          <label class="field" for="config-vote-seconds">
             <div class="field-row"><span>Tiempo para votar</span><strong class="value">{{ configDraft.voteSeconds }}s</strong></div>
-            <input type="range" min="10" max="45" step="5" v-model.number="configDraft.voteSeconds" class="range" :disabled="savingConfig" />
+            <input id="config-vote-seconds" type="range" min="10" max="45" step="5" v-model.number="configDraft.voteSeconds" class="range" :disabled="savingConfig" />
           </label>
-          <label class="field">
+          <label class="field" for="config-results-seconds">
             <div class="field-row"><span>Tiempo de resultados</span><strong class="value">{{ configDraft.resultsSeconds }}s</strong></div>
-            <input type="range" min="3" max="30" v-model.number="configDraft.resultsSeconds" class="range" :disabled="savingConfig" />
+            <input id="config-results-seconds" type="range" min="3" max="30" v-model.number="configDraft.resultsSeconds" class="range" :disabled="savingConfig" />
           </label>
           <div class="lobby-cta-wrap">
             <button class="cta big full-mobile" :disabled="savingConfig" @click="saveConfig">{{ savingConfig ? 'Guardando…' : 'Guardar cambios' }}</button>

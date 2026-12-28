@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Bot de playtest: juega como un cliente WebSocket normal.
  *
@@ -51,9 +52,7 @@ interface RoomInfo {
 }
 
 function reqId(): string {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `bot-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  return randomUUID();
 }
 
 function sleep(ms: number): Promise<void> {
@@ -159,7 +158,7 @@ export class SimBot {
   private attach(ws: WebSocket): void {
     this.ws = ws;
     ws.addEventListener('message', (ev) => this.onMessage(ev));
-    ws.addEventListener('close', () => void this.onClose());
+    ws.addEventListener('close', () => this.onClose());
     ws.addEventListener('error', () => {
       /* se gestiona en onClose; aquí solo se evita el crash */
     });
@@ -201,7 +200,7 @@ export class SimBot {
       this.pending.delete(rid);
       this.joinRequestId = null;
     }, 12_000);
-    const result = await new Promise<void>((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       this.pending.set(rid, {
         resolve: () => resolve(),
         reject: (e) => reject(e),
@@ -223,7 +222,6 @@ export class SimBot {
       }
       throw e;
     });
-    void result;
   }
 
   private async joinAs(alias: string): Promise<void> {
@@ -249,30 +247,41 @@ export class SimBot {
     } catch {
       return;
     }
-    const rid: string | null = typeof msg?.requestId === 'string' ? msg.requestId : (typeof msg?.payload?.requestId === 'string' ? msg.payload.requestId : null);
-    if (rid && this.pending.has(rid)) {
-      const p = this.pending.get(rid) as { resolve: (m: AnyMsg) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; kind: string; extra?: AnyMsg };
-      if (msg.type === 'room.error' || msg.type === 'server.error') {
-        clearTimeout(p.timer);
-        this.pending.delete(rid);
-        this.routeCommandError(p, msg.payload, rid);
-        return;
-      }
-      if (p.kind === 'join' && (msg.type === 'room.joined' || msg.type === 'room.created')) {
-        clearTimeout(p.timer);
-        this.pending.delete(rid);
-        this.applySession(msg.payload);
-        this.emit('joined', `sala ${this.room?.code ?? '?'} (${this.room?.players.length ?? '?'} jugadores)`);
-        p.resolve(msg);
-        return;
-      }
-      // Otras respuestas correlacionadas (p. ej. room.leave): se resuelven sin más.
-      clearTimeout(p.timer);
+    const rid: string | null = typeof msg?.requestId === 'string'
+      ? msg.requestId
+      : (typeof msg?.payload?.requestId === 'string' ? msg.payload.requestId : null);
+    if (rid && this.handlePendingMessage(msg, rid)) return;
+    this.handleBroadcastMessage(msg);
+  }
+
+  private handlePendingMessage(msg: AnyMsg, rid: string): boolean {
+    const pending = this.pending.get(rid);
+    if (!pending) return false;
+
+    if (msg.type === 'room.error' || msg.type === 'server.error') {
+      clearTimeout(pending.timer);
       this.pending.delete(rid);
-      p.resolve(msg);
-      return;
+      this.routeCommandError(pending, msg.payload);
+      return true;
     }
 
+    if (pending.kind === 'join' && (msg.type === 'room.joined' || msg.type === 'room.created')) {
+      clearTimeout(pending.timer);
+      this.pending.delete(rid);
+      this.applySession(msg.payload);
+      this.emit('joined', `sala ${this.room?.code ?? '?'} (${this.room?.players.length ?? '?'} jugadores)`);
+      pending.resolve(msg);
+      return true;
+    }
+
+    // Otras respuestas correlacionadas (p. ej. room.leave) se resuelven sin más.
+    clearTimeout(pending.timer);
+    this.pending.delete(rid);
+    pending.resolve(msg);
+    return true;
+  }
+
+  private handleBroadcastMessage(msg: AnyMsg): void {
     switch (msg.type) {
       case 'room.joined':
       case 'room.created':
@@ -291,7 +300,11 @@ export class SimBot {
         this.match = msg.payload?.match ?? null;
         this.trackScore();
         this.maybeAct();
-        if (this.match?.status === 'finished') void this.onFinished();
+        if (this.match?.status === 'finished') {
+          this.onFinished().catch((error: unknown) => {
+            this.emit('error', `no se pudo cerrar la partida: ${error instanceof Error ? error.message : String(error)}`);
+          });
+        }
         break;
       case 'match.hand':
         // Legado (Fase G): siempre vacío; las opciones viajan en match.state.
@@ -307,33 +320,31 @@ export class SimBot {
 
   /** Un error correlacionado con un comando en vuelo (join/voto/respuesta). */
   private routeCommandError(
-    p: { resolve: (m: AnyMsg) => void; reject: (e: Error) => void; kind: string; extra?: AnyMsg },
+    pending: { resolve: (m: AnyMsg) => void; reject: (e: Error) => void; kind: string; extra?: AnyMsg },
     payload: AnyMsg,
-    rid: string,
   ): void {
     const code = String(payload?.code ?? 'ERROR');
     const message = String(payload?.message ?? 'error del servidor');
-    if (p.kind === 'join') {
+    if (pending.kind === 'join') {
       this.joinRequestId = null;
-      p.reject(new BotJoinError(code, message));
+      pending.reject(new BotJoinError(code, message));
       return;
     }
-    if (p.kind === 'await') {
-      p.reject(new BotJoinError(code, message));
+    if (pending.kind === 'await') {
+      pending.reject(new BotJoinError(code, message));
       return;
     }
-    if (p.kind === 'vote') {
+    if (pending.kind === 'vote') {
       // El servidor es la autoridad: si rechaza el voto (p. ej. era la propia
       // respuesta, anónima por diseño), se prueba con el siguiente candidato.
       this.emit('error', `voto rechazado (${code}), pruebo otro`);
       this.attemptVote(true);
-      p.resolve({ retried: true });
-      void rid;
+      pending.resolve({ retried: true });
       return;
     }
     // answer / leave / otros: se informa y se sigue (el estado real lo mandan los broadcasts).
     this.emit('error', `${code}: ${message}`);
-    p.resolve({ acknowledgedError: true });
+    pending.resolve({ acknowledgedError: true });
   }
 
   private applySession(payload: AnyMsg): void {
@@ -472,7 +483,7 @@ export class SimBot {
     }
     this.voteTried.add(pickId);
     const letter = revealed.findIndex((r) => r.anonymousId === pickId);
-    this.emit('vote', `por respuesta ${letter >= 0 ? String.fromCharCode(65 + letter) : '?'}${isRetry ? ' (reintento)' : ''}`);
+    this.emit('vote', `por respuesta ${letter >= 0 ? String.fromCodePoint(65 + letter) : '?'}${isRetry ? ' (reintento)' : ''}`);
     const rid = this.send('match.cast_vote', {
       roomCode: this.session.roomCode,
       sessionToken: this.session.sessionToken,
@@ -524,7 +535,9 @@ export class SimBot {
     if (this.done || this.finished) return;
     this.emit('disconnected', 'conexión perdida');
     // Reintento de reincorporación con la misma sesión (ventana de gracia del servidor).
-    void this.resume();
+    this.resume().catch((error: unknown) => {
+      this.emit('error', `no se pudo recuperar la sesión: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }
 
   private async resume(): Promise<void> {

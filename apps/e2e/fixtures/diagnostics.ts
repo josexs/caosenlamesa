@@ -14,17 +14,18 @@ export interface PageDiagnostics {
  */
 export function watchPage(
   page: Page,
-  diagnostics: PageDiagnostics = { errors: [] },
+  diagnostics?: PageDiagnostics,
 ): PageDiagnostics {
+  const collector = diagnostics ?? { errors: [] };
   page.on('pageerror', (err) => {
-    diagnostics.errors.push(`pageerror: ${err.message}`);
+    collector.errors.push(`pageerror: ${err.message}`);
   });
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
-      diagnostics.errors.push(`console.error: ${msg.text()}`);
+      collector.errors.push(`console.error: ${msg.text()}`);
     }
   });
-  return diagnostics;
+  return collector;
 }
 
 export function collectPageDiagnostics(page: Page): PageDiagnostics {

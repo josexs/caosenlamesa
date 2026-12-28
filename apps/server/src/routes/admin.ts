@@ -391,7 +391,7 @@ export const adminRoutes = (deps: AdminDeps): FastifyPluginAsync => async (app) 
   // ---- asistencia por unidades (pregunta + respuestas propias) ----
   // Solo lectura: el propietario lo usa en OpenCode y pega el JSON
   // studio-proposals/2 en Propuestas > Importar. Nada se inserta solo.
-  app.post('/admin/assist-unit', async (req) => {
+  app.post('/admin/assist-unit', (req) => {
     const body = z.object({
       mode: z.enum(['familiar', 'adult', 'chaos']),
       topic: z.string().max(120).optional(),

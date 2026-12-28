@@ -42,7 +42,7 @@ try {
     byMode: byMode.map((r) => ({ mode: r._id, n: r.n })),
     byStatus: byStatus.map((r) => ({ status: r._id, n: r.n })),
     matrix: matrix.map((r) => ({ ...r._id, n: r.n })),
-    fieldKeys: sampleKeys ? Object.keys(sampleKeys).sort() : [],
+    fieldKeys: sampleKeys ? Object.keys(sampleKeys).sort((a, b) => a.localeCompare(b)) : [],
     idSample: idSamples.map((d) => d._id).slice(0, 5),
   };
 

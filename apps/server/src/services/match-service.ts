@@ -694,7 +694,7 @@ export class MatchService {
     return [];
   }
 
-  private async getRoomRow(code: string): Promise<RoomDoc | null> {
+  private getRoomRow(code: string): Promise<RoomDoc | null> {
     return this.store.findRoomByCode(code);
   }
 

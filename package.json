@@ -16,7 +16,8 @@
     "lint": "npm run lint --workspaces --if-present",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
-    "test:coverage": "sh scripts/coverage.sh"
+    "test:coverage": "sh scripts/coverage.sh",
+    "typecheck:ci": "npm run typecheck -w @party/playtest-bots && npm run typecheck -w @party/e2e"
   },
   "devDependencies": {
     "prettier": "^3.5.3",

@@ -350,7 +350,7 @@ function clearFilters() {
   fMode.value = ''; fKind.value = 'question'; fStatus.value = '';
   fCategory.value = ''; fRating.value = ''; fSearch.value = '';
   page.value = 1;
-  loadCards();
+  void loadCards();
 }
 
 function removeFilter(key: string) {
@@ -361,23 +361,23 @@ function removeFilter(key: string) {
   if (key === 'fRating') fRating.value = '';
   if (key === 'fSearch') fSearch.value = '';
   page.value = 1;
-  loadCards();
+  void loadCards();
 }
 
 function applyFilters() {
   page.value = 1;
-  loadCards();
+  void loadCards();
 }
 
 function goPage(p: number) {
   page.value = clampPage(p, totalPages.value);
-  loadCards();
+  void loadCards();
 }
 
 function changePageSize(n: number) {
   pageSize.value = n;
   page.value = 1;
-  loadCards();
+  void loadCards();
 }
 
 /** Solo las especiales son de solo lectura. Las publicadas se editan
@@ -682,7 +682,7 @@ function askStatus(id: string, status: string) {
   }
   const needsConfirm = status === 'published' || status === 'inactive' || status === 'archived';
   if (!needsConfirm) {
-    setStatus(id, status);
+    void setStatus(id, status);
     return;
   }
   confirmAsk.value = {

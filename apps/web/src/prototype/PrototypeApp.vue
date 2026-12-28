@@ -105,7 +105,17 @@ function nextRound() { roundNum.value += 1; submitted.value = false; selectedCar
 function exitDemo() { window.location.assign(window.location.pathname); }
 /** Demo en solitario: repetir la misma ronda desde cero. */
 function restartDemo() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; demoRound.value = pickDemoRound(demoRound.value.id); go('round'); }
-function copyCode() { navigator.clipboard?.writeText(roomCode.value); copied.value = true; setTimeout(()=> copied.value=false, 1200); }
+async function copyCode() {
+  const clipboard = navigator.clipboard;
+  if (!clipboard) return;
+  try {
+    await clipboard.writeText(roomCode.value);
+    copied.value = true;
+    setTimeout(() => { copied.value = false; }, 1200);
+  } catch {
+    copied.value = false;
+  }
+}
 function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%60; return `${m}:${String(s).padStart(2,'0')}`; }
 </script>
 

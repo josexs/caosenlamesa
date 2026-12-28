@@ -291,6 +291,12 @@ function normalizeFreeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** Matches the former /<[^>]+>/ check without a backtracking expression. */
+function containsAngleBracketSequence(text: string): boolean {
+  const open = text.indexOf('<');
+  return open >= 0 && text.indexOf('>', open + 1) > open + 1;
+}
+
 export function createMatch(input: {
   id: string;
   roomId: string;
@@ -428,7 +434,7 @@ export function submitAnswer(state: MatchState, input: SubmitAnswerInput): Match
     const text = normalizeFreeText(input.text ?? '');
     if (!text) throw new DomainError('INVALID_TEXT', 'El texto no puede estar vacío.');
     if (text.length > MAX_FREE_TEXT_LENGTH) throw new DomainError('INVALID_TEXT', `El texto excede ${MAX_FREE_TEXT_LENGTH} caracteres.`);
-    if (/<[^>]+>/.test(text) || /[\u0000-\u001F\u007F]/.test(text)) {
+    if (containsAngleBracketSequence(text) || /[\u0000-\u001F\u007F]/.test(text)) {
       // Reject obvious HTML/control chars; rendering must still escape output.
       throw new DomainError('INVALID_TEXT', 'El texto contiene caracteres no permitidos.');
     }
@@ -696,7 +702,7 @@ export function getMatchWinners(state: MatchState): string[] {
   const entries = Object.entries(state.scoresByPlayerId);
   if (entries.length === 0) return [];
   const max = Math.max(...entries.map(([, s]) => s));
-  return entries.filter(([, s]) => s === max).map(([id]) => id).sort();
+  return entries.filter(([, s]) => s === max).map(([id]) => id).sort((a, b) => a.localeCompare(b));
 }
 
 export function projectRoundPublic(round: RoundState): PublicRoundProjection {
@@ -724,10 +730,10 @@ export function projectRoundPublic(round: RoundState): PublicRoundProjection {
     voteDeadlineAtMs: round.voteDeadlineAtMs,
     resultsDeadlineAtMs: round.resultsDeadlineAtMs,
     eligiblePlayerIds: [...round.eligiblePlayerIds],
-    submittedPlayerIds: Object.keys(round.submissionsByPlayerId).sort(),
+    submittedPlayerIds: Object.keys(round.submissionsByPlayerId).sort((a, b) => a.localeCompare(b)),
     revealedAnswers: round.revealOrder.map((a) => ({ anonymousId: a.anonymousId, text: a.text, kind: a.kind })),
     voteCountsByAnonymousId,
-    votedPlayerIds: Object.keys(round.votesByVoterPlayerId).sort(),
+    votedPlayerIds: Object.keys(round.votesByVoterPlayerId).sort((a, b) => a.localeCompare(b)),
     result: round.result ? structuredClone(round.result) : null,
   };
 }

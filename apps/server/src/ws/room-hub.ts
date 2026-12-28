@@ -523,7 +523,7 @@ export class RoomHub {
     }
   }
 
-  private async onMatchDeckInfo(socket: WebSocket, command: any) {
+  private onMatchDeckInfo(socket: WebSocket, command: any) {
     // Public endpoint (no session): lets the create-room UI clamp the config
     // to what the decks can actually deal, before a game is configured.
     const svc = this.requireMatchService();

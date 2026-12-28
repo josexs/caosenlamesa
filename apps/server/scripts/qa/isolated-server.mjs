@@ -29,6 +29,13 @@ function arg(name, fallback) {
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
+function safeLogText(value) {
+  return Array.from(String(value), (char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f ? ' ' : char;
+  }).join('');
+}
+
 const port = Number(process.env.QA_PORT ?? arg('--port', '3200'));
 const dbName = process.env.QA_DB ?? `qa_${Date.now()}`;
 
@@ -53,7 +60,7 @@ if (!(await portFree(port))) {
 console.log('[qa] arrancando MongoDB en memoria (aislado, sin Atlas)...');
 const mongod = await MongoMemoryServer.create({ instance: { dbName } });
 const uri = mongod.getUri();
-console.log(`[qa] mongo en memoria listo. Base aislada: "${dbName}".`);
+console.log(`[qa] mongo en memoria listo. Base aislada: "${safeLogText(dbName)}".`);
 
 // Mismas fixtures que `npm run qa`: publicadas deterministas para poder
 // jugar en el navegador manual sin tocar contenido real. Idempotente.
@@ -68,9 +75,11 @@ console.log(`[qa] mongo en memoria listo. Base aislada: "${dbName}".`);
   }
 }
 
-const child = spawn('npx', ['tsx', '--env-file-if-exists=../../.env', 'src/index.ts'], {
+const childEnv = { ...process.env };
+delete childEnv.PATH;
+const child = spawn(process.execPath, ['--import', 'tsx', '--env-file-if-exists=../../.env', 'src/index.ts'], {
   cwd: serverDir,
-  env: { ...process.env, MONGODB_URI: uri, MONGODB_DB: dbName, PORT: String(port) },
+  env: { ...childEnv, MONGODB_URI: uri, MONGODB_DB: dbName, PORT: String(port) },
   stdio: 'inherit',
 });
 
@@ -103,7 +112,7 @@ for (;;) {
     const res = await fetch(`http://127.0.0.1:${port}/health`);
     if (res.ok) {
       const body = await res.json();
-      console.log(`[qa] LISTO en ${(Date.now() - t0) / 1000}s: http://localhost:${port}/health -> ${body.status} (mongo ${body.checks?.mongo?.version ?? '?'})`);
+      console.log(`[qa] LISTO en ${(Date.now() - t0) / 1000}s: http://localhost:${port}/health -> ${safeLogText(body.status)} (mongo ${safeLogText(body.checks?.mongo?.version ?? '?')})`);
       console.log(`[qa] Frontend: sirve apps/web con VITE_WS_URL=ws://localhost:${port}/ws y VITE_API_URL=http://localhost:${port} antes de levantar Vite.`);
       console.log('[qa] Datos 100% aislados en memoria. Ctrl+C para detener y descartar todo.');
       break;

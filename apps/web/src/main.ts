@@ -14,7 +14,10 @@ const PROTOTYPE_PATHS = new Set(['/prototype', '/prototype.html']);
 const DEMO_PATHS = new Set(['/demo', '/demo.html']);
 
 function currentPath(): string {
-  return window.location.pathname.replace(/\/+$/, '') || '/';
+  const path = window.location.pathname;
+  let normalized = path;
+  while (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
+  return normalized || '/';
 }
 
 function isPrototypeEntry(): boolean {
@@ -68,4 +71,6 @@ async function boot(): Promise<void> {
   createApp(App).mount('#app');
 }
 
-void boot();
+void boot().catch((error: unknown) => {
+  console.error('No se pudo iniciar la aplicación:', error);
+});

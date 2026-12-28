@@ -5,7 +5,8 @@ const DEFAULT_SITE_URL = 'https://questions-web-zeta.vercel.app';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_');
-  const siteUrl = (env.VITE_SITE_URL || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
+  let siteUrl = (env.VITE_SITE_URL || DEFAULT_SITE_URL).trim();
+  while (siteUrl.endsWith('/')) siteUrl = siteUrl.slice(0, -1);
 
   return {
     plugins: [
