@@ -112,8 +112,7 @@ export class RoomService {
         });
       } catch (e) {
         if (isDuplicateKeyError(e)) continue; // colisión de código: reintentar
-        await this.compensateCreate(roomId, playerId, sessionId);
-        throw e;
+            throw e;
       }
       this.diagnostics?.roomCreated({
         roomCode: code,
@@ -126,13 +125,6 @@ export class RoomService {
     }
     await this.compensateCreate(roomId, playerId, sessionId);
     throw new RoomServiceError('INTERNAL_ERROR', 'No se pudo generar código de sala.');
-  }
-
-  private compensateCreate(roomId: string, _playerId: string, _sessionId: string): void {
-    // Mejor esfuerzo: la BD nunca queda a medias de forma visible porque las
-    // filas huérfanas solo son alcanzables vía sala inexistente; se limpian
-    // con reconcileExpiredSessions/maybeExpireEmptyRoom en el siguiente uso.
-    void _playerId; void _sessionId; void roomId;
   }
 
   async joinRoom(codeRaw: string, alias: string, opts?: { adultAccepted?: boolean }): Promise<{ session: SessionCredentials; room: RoomStatePayload; player: RoomStatePayload['players'][number]; connectionEpoch: number }> {
