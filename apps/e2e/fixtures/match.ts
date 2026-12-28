@@ -9,9 +9,6 @@ export interface MatchConfig {
   resultsSeconds: number;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 /** Configura la sala desde el lobby (solo el anfitrión). */
 export async function configureRoom(
@@ -106,7 +103,7 @@ export async function attemptVoteFor(
   answerText: string,
 ): Promise<void> {
   await page
-    .getByRole('button', { name: new RegExp(escapeRegExp(answerText)) })
+    .getByRole('button', { name: answerText })
     .click();
   await page.getByRole('button', { name: 'Confirmar voto' }).click();
 }
@@ -158,7 +155,7 @@ export async function expectFinalTie(
 ): Promise<void> {
   const title = `${aliases.join(' y ')} · empate`;
   await expect(
-    page.getByRole('heading', { name: new RegExp(escapeRegExp(title)) }),
+    page.getByRole('heading', { name: title }),
   ).toBeVisible();
   await expect(page.getByText(`${points} puntos.`)).toBeVisible();
   await expect(page.getByText(`${points} pts`, { exact: true })).toHaveCount(
