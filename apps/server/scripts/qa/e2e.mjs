@@ -17,9 +17,18 @@ const WS_URL = process.argv.includes('--ws')
   : (process.env.QA_WS_URL ?? 'ws://127.0.0.1:3200/ws');
 
 const results = [];
+function safeLogText(value) {
+  return Array.from(String(value), (char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f ? ' ' : char;
+  }).join('');
+}
+
 function step(name, ok, detail = '') {
   results.push({ name, ok, detail });
-  console.log(`${ok ? 'PASO OK  ' : 'PASO FAIL'} ${name}${detail ? ' — ' + detail : ''}`);
+  const safeName = safeLogText(name);
+  const safeDetail = safeLogText(detail);
+  console.log(`${ok ? 'PASO OK  ' : 'PASO FAIL'} ${safeName}${safeDetail ? ' — ' + safeDetail : ''}`);
 }
 function fail(name, detail) { step(name, false, detail); }
 
@@ -221,4 +230,4 @@ async function main() {
   process.exit(failed.length ? 1 : 0);
 }
 
-main().catch((e) => { console.error('E2E_ERROR', String(e).slice(0, 200)); process.exit(1); });
+main().catch((e) => { console.error('E2E_ERROR', safeLogText(String(e)).slice(0, 200)); process.exit(1); });
