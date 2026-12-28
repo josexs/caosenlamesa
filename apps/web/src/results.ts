@@ -154,7 +154,7 @@ export function tallyRows(
       const votes = voteCounts[answer.anonymousId] ?? 0;
       return {
         anonymousId: answer.anonymousId,
-        letter: String.fromCharCode(65 + index),
+        letter: String.fromCodePoint(65 + index),
         text: answer.text,
         votes,
         share: total === 0 ? 0 : Math.round((votes / total) * 100),
