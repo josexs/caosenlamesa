@@ -123,7 +123,6 @@ export class RoomService {
       });
       return { session: { sessionToken: token, playerId, roomCode: code }, room: await this.getRoomStateByCode(code), connectionEpoch: 1 };
     }
-    await this.compensateCreate(roomId, playerId, sessionId);
     throw new RoomServiceError('INTERNAL_ERROR', 'No se pudo generar código de sala.');
   }
 
