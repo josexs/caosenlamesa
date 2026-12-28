@@ -696,7 +696,7 @@ export function getMatchWinners(state: MatchState): string[] {
   const entries = Object.entries(state.scoresByPlayerId);
   if (entries.length === 0) return [];
   const max = Math.max(...entries.map(([, s]) => s));
-  return entries.filter(([, s]) => s === max).map(([id]) => id).sort();
+  return entries.filter(([, s]) => s === max).map(([id]) => id).sort((a, b) => a.localeCompare(b));
 }
 
 export function projectRoundPublic(round: RoundState): PublicRoundProjection {
@@ -724,10 +724,10 @@ export function projectRoundPublic(round: RoundState): PublicRoundProjection {
     voteDeadlineAtMs: round.voteDeadlineAtMs,
     resultsDeadlineAtMs: round.resultsDeadlineAtMs,
     eligiblePlayerIds: [...round.eligiblePlayerIds],
-    submittedPlayerIds: Object.keys(round.submissionsByPlayerId).sort(),
+    submittedPlayerIds: Object.keys(round.submissionsByPlayerId).sort((a, b) => a.localeCompare(b)),
     revealedAnswers: round.revealOrder.map((a) => ({ anonymousId: a.anonymousId, text: a.text, kind: a.kind })),
     voteCountsByAnonymousId,
-    votedPlayerIds: Object.keys(round.votesByVoterPlayerId).sort(),
+    votedPlayerIds: Object.keys(round.votesByVoterPlayerId).sort((a, b) => a.localeCompare(b)),
     result: round.result ? structuredClone(round.result) : null,
   };
 }
