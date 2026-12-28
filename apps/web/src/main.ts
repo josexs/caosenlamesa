@@ -71,4 +71,6 @@ async function boot(): Promise<void> {
   createApp(App).mount('#app');
 }
 
-void boot();
+void boot().catch((error: unknown) => {
+  console.error('No se pudo iniciar la aplicación:', error);
+});
