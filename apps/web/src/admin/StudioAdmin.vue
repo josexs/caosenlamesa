@@ -682,7 +682,7 @@ function askStatus(id: string, status: string) {
   }
   const needsConfirm = status === 'published' || status === 'inactive' || status === 'archived';
   if (!needsConfirm) {
-    setStatus(id, status);
+    void setStatus(id, status);
     return;
   }
   confirmAsk.value = {
