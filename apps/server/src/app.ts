@@ -158,19 +158,29 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
       allowNoOrigin: config.allowNoOrigin,
     }));
     await game.register(roomPreviewRoutes(gameStore));
+  });
+
+  await app.register(async (admin) => {
+    // El panel admin solo requiere Mongo conectado (no mazos publicados):
+    // permite purgar salas y gestionar contenido con base vacía.
+    admin.addHook('onRequest', async (_req, reply) => {
+      if (!ctx.state.ready) {
+        return reply.code(503).send({ status: 'not_ready', reason: 'initializing' });
+      }
+    });
 
     // Content Studio: biblioteca editorial + propuestas.
-    await game.register(adminAuthRoutes({
+    await admin.register(adminAuthRoutes({
       authService: adminAuthService,
       allowedOrigins: config.allowedOrigins,
       config: config.adminAuth,
     }));
-    await game.register(adminUsersRoutes({
+    await admin.register(adminUsersRoutes({
       authService: adminAuthService,
       cookieName: config.adminAuth.cookieName,
       allowedOrigins: config.allowedOrigins,
     }));
-    await game.register(adminRoutes({
+    await admin.register(adminRoutes({
       studio: studioService,
       ratings: ratingsService,
       studioStore,
@@ -323,7 +333,7 @@ async function warmUp(ctx: StartupContext, services: Omit<BuiltApp, 'app'>): Pro
 
   startTimers(ctx, services);
 
-  state.ready = state.decksReady;
+  state.ready = true;
   markPhase(state, app.log, 'ready', { decksCount: state.decksCount, decksReady: state.decksReady });
 }
 
