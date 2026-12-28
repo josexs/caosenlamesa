@@ -51,9 +51,10 @@ const mongod = await MongoMemoryServer.create({ instance: { dbName } });
   }
 }
 const env = { ...process.env, MONGODB_URI: mongod.getUri(), MONGODB_DB: dbName, PORT: String(port) };
+delete env.PATH;
 
 console.log('[qa] arrancando servidor aislado...');
-const server = spawn('npx', ['tsx', '--env-file-if-exists=../../.env', 'src/index.ts'], { cwd: serverDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['--import', 'tsx', '--env-file-if-exists=../../.env', 'src/index.ts'], { cwd: serverDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
@@ -75,8 +76,10 @@ if (!healthy) {
 }
 console.log(`[qa] servidor aislado OK en puerto ${port}, base "${dbName}". Ejecutando E2E...`);
 
-const e2e = spawn('node', ['scripts/qa/e2e.mjs', '--ws', `ws://127.0.0.1:${port}/ws`], {
-  cwd: serverDir, env: { ...process.env, QA_WS_URL: `ws://127.0.0.1:${port}/ws` }, stdio: 'inherit',
+const e2eEnv = { ...process.env, QA_WS_URL: `ws://127.0.0.1:${port}/ws` };
+delete e2eEnv.PATH;
+const e2e = spawn(process.execPath, ['scripts/qa/e2e.mjs', '--ws', `ws://127.0.0.1:${port}/ws`], {
+  cwd: serverDir, env: e2eEnv, stdio: 'inherit',
 });
 const code = await new Promise((res) => e2e.on('exit', res));
 
