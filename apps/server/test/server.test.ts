@@ -2,7 +2,9 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from '../src/app.ts';
 import type { ServerConfig } from '../src/config.ts';
-import { makeMongoConfig, closeTestMongo } from './mongo-test.ts';
+import { connectMongo } from '../src/db/mongo.js';
+import { MongoStudioStore } from '../src/db/store.js';
+import { makeMongoConfig, publishUnits, closeTestMongo } from './mongo-test.ts';
 
 after(async () => { await closeTestMongo(); });
 
@@ -10,21 +12,39 @@ async function makeConfig(): Promise<ServerConfig> {
   return makeMongoConfig();
 }
 
-test('server starts and GET /health returns ok with MongoDB', async (t) => {
-  const config = await makeConfig();
+/** Config con mazos publicados para que /ready sea 200. */
+async function makeReadyConfig(): Promise<ServerConfig> {
+  const config = await makeMongoConfig();
+  const mongo = await connectMongo(config.mongodbUri, config.mongodbDb);
+  try {
+    const studioStore = new MongoStudioStore(mongo.db);
+    await publishUnits(studioStore, null, { count: 4, answersPerUnit: 6, prefix: 'ready' });
+  } finally {
+    await mongo.close();
+  }
+  return config;
+}
+
+test('server starts, /live is liveness and /ready reports MongoDB + decks', async (t) => {
+  const config = await makeReadyConfig();
   const { app } = await buildApp(config);
   t.after(async () => {
     await app.close();
   });
 
   await app.listen({ host: config.host, port: 0 });
-  const res = await app.inject({ method: 'GET', url: '/health' });
+  const live = await app.inject({ method: 'GET', url: '/live' });
+  assert.equal(live.statusCode, 200);
+  assert.equal(live.json().status, 'ok');
+  assert.equal(live.json().readiness, 'ready');
+
+  const res = await app.inject({ method: 'GET', url: '/ready' });
   assert.equal(res.statusCode, 200);
   const body = res.json() as any;
-  assert.equal(body.status, 'ok');
-  assert.equal(body.service, 'party-server');
+  assert.equal(body.ready, true);
   assert.equal(body.checks.db, 'ok');
-  assert.ok(body.checks.mongo?.version, 'health expone la versión de MongoDB');
+  assert.ok(body.checks.mongo?.version, '/ready expone la versión de MongoDB');
+  assert.ok(body.init.decksCount > 0, '/ready exige decks cargados');
 });
 
 test('WebSocket accepts connection and responds to ping', async (t) => {

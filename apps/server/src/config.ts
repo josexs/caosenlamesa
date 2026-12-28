@@ -121,6 +121,12 @@ export interface ServerConfig {
   mongodbUri: string;
   /** Base de datos MongoDB (por defecto 'party'; inofensiva sin URI). */
   mongodbDb: string;
+  /** Reintentos de conexión/ping/índices en el arranque. */
+  mongodbConnectAttempts?: number;
+  /** Timeout de selección de servidor por intento de Mongo. */
+  mongodbServerSelectionTimeoutMs?: number;
+  /** Reintentos del init completo en el arranque diferido. */
+  startupInitAttempts?: number;
   adminAuth: AdminAuthConfig;
   retention: RetentionConfig;
 }
@@ -197,6 +203,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
   const trustProxy = parseBool(env, 'TRUST_PROXY', nodeEnv === 'production');
 
+  const mongodbConnectAttempts = Number(env.MONGODB_CONNECT_ATTEMPTS ?? 4);
+  if (!Number.isInteger(mongodbConnectAttempts) || mongodbConnectAttempts < 1 || mongodbConnectAttempts > 10) {
+    throw new Error('Invalid MONGODB_CONNECT_ATTEMPTS (1-10)');
+  }
+  const mongodbServerSelectionTimeoutMs = Number(env.MONGODB_SERVER_SELECTION_TIMEOUT_MS ?? 5_000);
+  if (
+    !Number.isInteger(mongodbServerSelectionTimeoutMs)
+    || mongodbServerSelectionTimeoutMs < 100
+    || mongodbServerSelectionTimeoutMs > 30_000
+  ) {
+    throw new Error('Invalid MONGODB_SERVER_SELECTION_TIMEOUT_MS (100-30000)');
+  }
+  const startupInitAttempts = Number(env.STARTUP_INIT_ATTEMPTS ?? 3);
+  if (!Number.isInteger(startupInitAttempts) || startupInitAttempts < 1 || startupInitAttempts > 5) {
+    throw new Error('Invalid STARTUP_INIT_ATTEMPTS (1-5)');
+  }
+
   return {
     host: env.HOST ?? '0.0.0.0',
     port,
@@ -210,6 +233,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     allowNoOrigin,
     mongodbUri,
     mongodbDb: env.MONGODB_DB ?? 'party',
+    mongodbConnectAttempts,
+    mongodbServerSelectionTimeoutMs,
+    startupInitAttempts,
     adminAuth: {
       cookieName: env.ADMIN_COOKIE_NAME?.trim() || 'qm_admin',
       cookieSecure,
