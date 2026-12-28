@@ -3,6 +3,8 @@ import { MongoClient, type Db, type ObjectId } from 'mongodb';
 export interface MongoConnection {
   client: MongoClient;
   db: Db;
+  /** Conecta (con reintentos) y aplica migraciones de índices. Idempotente. */
+  connect: () => Promise<void>;
   close: () => Promise<void>;
   /** true si la conexión responde. */
   ping: () => Promise<boolean>;
@@ -162,31 +164,61 @@ function redactUri(uri: string): string {
   return uri.replace(/\/\/([^@/\s]+)@/, '//***@');
 }
 
+export interface ConnectMongoOptions {
+  /** Nº de intentos totales (1 conserva el comportamiento antiguo). */
+  attempts?: number;
+  serverSelectionTimeoutMS?: number;
+  onAttempt?: (attempt: number, error: unknown) => void;
+}
+
 /**
- * Conecta a MongoDB (Atlas o local) y aplica migraciones de índices.
- * No crea bases de datos locales ni respaldos silenciosos: si la URI falla,
- * la promesa se rechaza y el arranque aborta con un error explícito.
+ * Crea el cliente y el handle de base de datos SIN conectar. Permite
+ * construir servicios y registrar rutas (y escuchar el puerto) antes de la
+ * inicialización pesada; connect() hace la conexión real + ping + índices.
  */
-export async function connectMongo(uri: string, database: string): Promise<MongoConnection> {
-  let client: MongoClient;
-  try {
-    client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
-    await client.connect();
-  } catch (err) {
-    throw new Error(`No se pudo conectar a MongoDB (${redactUri(uri)}): ${(err as Error).message}`);
-  }
+export async function openMongo(
+  uri: string,
+  database: string,
+  options: ConnectMongoOptions = {},
+): Promise<MongoConnection> {
+  const attempts = Math.max(1, Math.min(10, options.attempts ?? 1));
+  const serverSelectionTimeoutMS = options.serverSelectionTimeoutMS ?? 10_000;
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS });
   const db = client.db(database);
-  try {
-    await db.command({ ping: 1 });
-    await runIndexMigrations(db);
-  } catch (err) {
-    await client.close().catch(() => undefined);
-    throw new Error(`MongoDB no disponible o migraciones fallidas (${redactUri(uri)}): ${(err as Error).message}`);
-  }
+  let connected = false;
+
+  const connect = async (): Promise<void> => {
+    if (connected) return;
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        await client.connect();
+        await db.command({ ping: 1 });
+        await runIndexMigrations(db);
+        connected = true;
+        return;
+      } catch (err) {
+        lastErr = err;
+        options.onAttempt?.(attempt, err);
+        if (attempt < attempts) {
+          const delay = Math.min(1_000 * 2 ** (attempt - 1), 5_000);
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+      }
+    }
+    throw new Error(
+      `No se pudo conectar a MongoDB (${redactUri(uri)}) tras ${attempts} intento(s): ${(lastErr as Error).message}`,
+    );
+  };
+
   return {
     client,
     db,
-    close: () => client.close(),
+    connect,
+    close: async () => {
+      connected = false;
+      await client.close().catch(() => undefined);
+    },
     ping: async () => {
       try {
         await db.command({ ping: 1 });
@@ -196,6 +228,22 @@ export async function connectMongo(uri: string, database: string): Promise<Mongo
       }
     },
   };
+}
+
+/**
+ * Conecta a MongoDB (Atlas o local) y aplica migraciones de índices.
+ * Reintenta toda la operación (conexión + ping + índices) con backoff acotado:
+ * un atlas transitorio no aborta el arranque. Si la URI falla, la promesa
+ * se rechaza con un error explícito.
+ */
+export async function connectMongo(
+  uri: string,
+  database: string,
+  options: ConnectMongoOptions = {},
+): Promise<MongoConnection> {
+  const mongo = await openMongo(uri, database, options);
+  await mongo.connect();
+  return mongo;
 }
 
 export function mongoRedactedUri(uri: string): string {

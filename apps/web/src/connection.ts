@@ -5,7 +5,7 @@
  * wake it over HTTP before any WebSocket handshake. These pure helpers keep
  * that orchestration testable without a DOM:
  *
- * - `createBackendBoot` probes `/health` with backoff inside a bounded budget,
+ * - `createBackendBoot` probes `/ready` with backoff inside a bounded budget,
  *   single-flights concurrent callers, and only opens the WebSocket once the
  *   backend has answered. The HTTP probe is what wakes Render; the WS is never
  *   used as the wake-up signal.
@@ -39,7 +39,7 @@ export function reconnectResync(
 
 /** Per-attempt WebSocket handshake budget (matches RoomSocket default). */
 export const CONNECT_TIMEOUT_MS = 8_000;
-/** HTTP /health probe budget: long enough for a waking backend, bounded. */
+/** HTTP /ready probe budget: long enough for a waking backend, bounded. */
 export const HEALTH_TIMEOUT_MS = 60_000;
 /** After this long without a connection, tell the user the backend is waking. */
 export const WAKING_AFTER_MS = 6_000;
@@ -188,7 +188,7 @@ export interface BackendBoot {
    * only re-ensure the WebSocket (itself single-flight / a no-op if OPEN).
    */
   boot(): Promise<void>;
-  /** True once `/health` has answered (the backend is awake). */
+  /** True once `/ready` has answered (the backend is awake and initialized). */
   readonly ready: boolean;
 }
 

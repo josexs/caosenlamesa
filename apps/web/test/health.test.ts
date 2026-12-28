@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchHealth } from '../src/health.js';
+import { fetchReady } from '../src/health.js';
 
 async function withFetch<T>(impl: typeof fetch, run: () => Promise<T>): Promise<T> {
   const original = globalThis.fetch;
@@ -12,7 +12,7 @@ async function withFetch<T>(impl: typeof fetch, run: () => Promise<T>): Promise<
   }
 }
 
-test('fetchHealth: petición real al healthcheck con cache no-store', async () => {
+test('fetchReady: petición real al readiness con cache no-store', async () => {
   const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
   await withFetch(
     async (input, init) => {
@@ -23,31 +23,31 @@ test('fetchHealth: petición real al healthcheck con cache no-store', async () =
       );
     },
     async () => {
-      const health = await fetchHealth('https://backend.example', 1_000);
+      const health = await fetchReady('https://backend.example', 1_000);
       assert.equal(health.status, 'ok');
     },
   );
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.url, 'https://backend.example/health');
+  assert.equal(calls[0]?.url, 'https://backend.example/ready');
   // Sin caché: la petición siempre llega a Render y puede despertarlo.
   assert.equal(calls[0]?.init?.cache, 'no-store');
   assert.ok(calls[0]?.init?.signal instanceof AbortSignal);
 });
 
-test('fetchHealth: una respuesta no OK se rechaza', async () => {
+test('fetchReady: una respuesta no OK se rechaza', async () => {
   await withFetch(
     async () => new Response('', { status: 503 }),
     async () => {
       await assert.rejects(
-        () => fetchHealth('https://backend.example', 1_000),
-        /Health check failed: 503/,
+        () => fetchReady('https://backend.example', 1_000),
+        /Readiness check failed: 503/,
       );
     },
   );
 });
 
-test('fetchHealth: el timeout aborta la petición', async () => {
+test('fetchReady: el timeout aborta la petición', async () => {
   await withFetch(
     (_input, init) =>
       new Promise<Response>((_resolve, reject) => {
@@ -56,7 +56,7 @@ test('fetchHealth: el timeout aborta la petición', async () => {
         });
       }),
     async () => {
-      await assert.rejects(() => fetchHealth('https://backend.example', 5));
+      await assert.rejects(() => fetchReady('https://backend.example', 5));
     },
   );
 });

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { appConfig } from './config';
 import { RoomSocket } from './ws';
-import { fetchHealth } from './health';
+import { fetchReady } from './health';
 import {
   FAILED_MESSAGE,
   FALLBACK_DECK_INFO,
@@ -253,18 +253,18 @@ const clockSync = new ClockSync({
 });
 let clockPingTimer: number | null = null;
 
-// Arranque del backend: primero despierta Render por HTTP (/health, sin caché)
+// Arranque del backend: primero despierta Render por HTTP (/ready, sin caché)
 // con reintentos acotados; solo entonces abre el WebSocket. Single-flight para
 // que varios caminos de entrada compartan una única secuencia de sondeo.
 const backendBoot = createBackendBoot({
-  probe: (remainingMs) => fetchHealth(appConfig.apiUrl, Math.min(HEALTH_TIMEOUT_MS, remainingMs)),
+  probe: (remainingMs) => fetchReady(appConfig.apiUrl, Math.min(HEALTH_TIMEOUT_MS, remainingMs)),
   connect: () => socket.connect(),
   onPhase: (p) => { if (bootPhase.value === 'connecting') bootPhase.value = p; },
 });
 
 // Warm-up no bloqueante: despierta Render al montar la app (portada, demo o
 // invitación), una sola vez por sesión y sin errores visibles.
-const warmBackendOnce = createWarmup(() => fetchHealth(appConfig.apiUrl, HEALTH_TIMEOUT_MS));
+const warmBackendOnce = createWarmup(() => fetchReady(appConfig.apiUrl, HEALTH_TIMEOUT_MS));
 
 const form = reactive({ alias: '', code: '', maxPlayers: 10, rounds: 10, handSize: 7, answerSeconds: 60, voteSeconds: 30 });
 // Arranque del juego idempotente: el mismo ciclo sirve para la entrada normal y
@@ -1117,7 +1117,7 @@ function afterBootReady() {
 }
 
 async function ensureSocket() {
-  // Bounded boot with visible phases: an HTTP /health probe (with backoff)
+  // Bounded boot with visible phases: an HTTP /ready probe (with backoff)
   // wakes a suspended Render instance, and only after it answers is the
   // WebSocket opened. On failure it auto-retries with backoff (no manual loop).
   if (socket.connected) {
@@ -1145,7 +1145,7 @@ async function ensureSocket() {
     const coldStart = !backendBoot.ready;
     scheduleBootAutoRetry();
     if (!coldStart) {
-      // El servidor ya respondió /health: el fallo es de WebSocket/conexión,
+      // El servidor ya respondió /ready: el fallo es de WebSocket/conexión,
       // no de arranque en frío. Se muestra error visible pero el reintento
       // automático sigue programado.
       bootPhase.value = 'failed';
