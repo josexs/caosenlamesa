@@ -112,7 +112,7 @@ export class RoomService {
         });
       } catch (e) {
         if (isDuplicateKeyError(e)) continue; // colisión de código: reintentar
-            throw e;
+        throw e;
       }
       this.diagnostics?.roomCreated({
         roomCode: code,
