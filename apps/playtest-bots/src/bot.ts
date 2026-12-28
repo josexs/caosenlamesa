@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Bot de playtest: juega como un cliente WebSocket normal.
  *
@@ -51,9 +52,7 @@ interface RoomInfo {
 }
 
 function reqId(): string {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `bot-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  return randomUUID();
 }
 
 function sleep(ms: number): Promise<void> {
