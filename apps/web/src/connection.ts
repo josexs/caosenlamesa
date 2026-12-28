@@ -82,7 +82,7 @@ export function reconcileBootPhaseOnStatus(
   current: BootPhase,
   online: boolean,
 ): BootPhase {
-  if (online) return current === 'ready' ? 'ready' : 'ready';
+  if (online) return 'ready';
   return current;
 }
 
