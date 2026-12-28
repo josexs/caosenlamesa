@@ -68,9 +68,11 @@ console.log(`[qa] mongo en memoria listo. Base aislada: "${dbName}".`);
   }
 }
 
-const child = spawn('npx', ['tsx', '--env-file-if-exists=../../.env', 'src/index.ts'], {
+const childEnv = { ...process.env };
+delete childEnv.PATH;
+const child = spawn(process.execPath, ['--import', 'tsx', '--env-file-if-exists=../../.env', 'src/index.ts'], {
   cwd: serverDir,
-  env: { ...process.env, MONGODB_URI: uri, MONGODB_DB: dbName, PORT: String(port) },
+  env: { ...childEnv, MONGODB_URI: uri, MONGODB_DB: dbName, PORT: String(port) },
   stdio: 'inherit',
 });
 
