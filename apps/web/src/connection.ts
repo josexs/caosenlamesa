@@ -79,7 +79,7 @@ export function isRecoverableOfflineError(message: string | null | undefined): b
  * 'ready' ante desconexiones posteriores (el banner de reconexión lo lleva
  * `connected`). */
 export function reconcileBootPhaseOnStatus(
-  current: BootPhase,
+  _current: BootPhase,
   online: boolean,
 ): BootPhase {
   if (online) return 'ready';
