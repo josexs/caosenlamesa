@@ -84,6 +84,7 @@ test('2. backend dormido que tarda en arrancar: reintenta hasta despertar', asyn
     onPhase: (p) => phases.push(p),
     now: vt.now,
     sleep: vt.sleep,
+    random: () => 0.5,
     maxWaitMs: 90_000,
   });
 
