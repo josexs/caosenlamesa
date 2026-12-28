@@ -23,7 +23,9 @@ export interface ResultImageInput {
 export type Canvas2D = CanvasRenderingContext2D;
 
 export function canonicalSiteUrl(value: string | undefined): string {
-  return (value || '').trim().replace(/\/+$/g, '');
+  let url = (value || '').trim();
+  while (url.endsWith('/')) url = url.slice(0, -1);
+  return url;
 }
 
 /** Recorta con elipsis midiendo texto real, sin partir etiquetas ni desbordar. */
