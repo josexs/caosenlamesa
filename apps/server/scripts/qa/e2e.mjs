@@ -39,7 +39,7 @@ function connect(url) {
     ws.addEventListener('error', rej);
   });
   const next = (pred, timeoutMs = 15000) => new Promise((res, rej) => {
-    const found = messages.find(pred);
+    const found = messages.find((message) => pred(message));
     if (found) return res(found);
     const timer = setTimeout(() => rej(new Error('timeout')), timeoutMs);
     waiters.push({ pred: (m) => { if (pred(m)) { clearTimeout(timer); return true; } return false; }, res });
