@@ -472,7 +472,7 @@ export class SimBot {
     }
     this.voteTried.add(pickId);
     const letter = revealed.findIndex((r) => r.anonymousId === pickId);
-    this.emit('vote', `por respuesta ${letter >= 0 ? String.fromCharCode(65 + letter) : '?'}${isRetry ? ' (reintento)' : ''}`);
+    this.emit('vote', `por respuesta ${letter >= 0 ? String.fromCodePoint(65 + letter) : '?'}${isRetry ? ' (reintento)' : ''}`);
     const rid = this.send('match.cast_vote', {
       roomCode: this.session.roomCode,
       sessionToken: this.session.sessionToken,
