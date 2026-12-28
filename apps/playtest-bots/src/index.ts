@@ -153,7 +153,7 @@ function printSummary(results: BotRunResult[]): boolean {
 
 async function main(): Promise<number> {
   const cfg = readConfig();
-  if (!cfg) return process.exitCode ?? 0;
+  if (!cfg) return process.exitCode === 1 ? 1 : 0;
 
   const bots = createBots(cfg);
   const state: StopState = { stopping: false };
