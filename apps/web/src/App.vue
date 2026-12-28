@@ -1293,7 +1293,9 @@ onMounted(async () => {
   clockPingTimer = window.setInterval(() => clockSync.ping(), 25_000);
   // Aceptar también la ruta /admin (además del hash #/admin): los
   // despliegues estáticos y el dev server sirven index.html aquí.
-  if (window.location.pathname.replace(/\/+$/, '').endsWith('/admin')) {
+  let currentPath = window.location.pathname;
+  while (currentPath.length > 1 && currentPath.endsWith('/')) currentPath = currentPath.slice(0, -1);
+  if (currentPath.endsWith('/admin')) {
     window.location.hash = '#/admin';
   }
   if (window.location.hash === '#/admin') {
