@@ -1289,7 +1289,7 @@ async function resumeGameSession() {
 onMounted(async () => {
   // Warm-up no bloqueante (deduplicado): despierta Render desde la primera
   // carga en portada, demo o enlace de invitación sin bloquear navegación.
-  warmBackendOnce();
+  void warmBackendOnce();
   clockPingTimer = window.setInterval(() => clockSync.ping(), 25_000);
   // Aceptar también la ruta /admin (además del hash #/admin): los
   // despliegues estáticos y el dev server sirven index.html aquí.
