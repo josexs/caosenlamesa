@@ -40,194 +40,252 @@ function connect(url) {
     const msg = JSON.parse(String(ev.data));
     messages.push(msg);
     for (let i = waiters.length - 1; i >= 0; i--) {
-      if (waiters[i].pred(msg)) { const r = waiters[i].res; waiters.splice(i, 1); r(msg); }
+      if (waiters[i].pred(msg)) { const resolve = waiters[i].res; waiters.splice(i, 1); resolve(msg); }
     }
   });
-  const open = new Promise((res, rej) => {
-    ws.addEventListener('open', () => res());
-    ws.addEventListener('error', rej);
+  const open = new Promise((resolve, reject) => {
+    ws.addEventListener('open', () => resolve());
+    ws.addEventListener('error', reject);
   });
-  const next = (pred, timeoutMs = 15000) => new Promise((res, rej) => {
-    const found = messages.find((message) => pred(message));
-    if (found) return res(found);
-    const timer = setTimeout(() => rej(new Error('timeout')), timeoutMs);
-    waiters.push({ pred: (m) => { if (pred(m)) { clearTimeout(timer); return true; } return false; }, res });
+  const next = (predicate, timeoutMs = 15000) => new Promise((resolve, reject) => {
+    const found = messages.find((message) => predicate(message));
+    if (found) return resolve(found);
+    const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    waiters.push({
+      pred: (message) => {
+        if (!predicate(message)) return false;
+        clearTimeout(timer);
+        return true;
+      },
+      res: resolve,
+    });
   });
-  const send = (msg) => ws.send(JSON.stringify(msg));
-  const last = (type) => [...messages].reverse().find((m) => m.type === type);
+  const send = (message) => ws.send(JSON.stringify(message));
+  const last = (type) => [...messages].reverse().find((message) => message.type === type);
   return { ws, messages, open, next, send, last, close: () => ws.close() };
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function main() {
-  // S1: salud del servidor.
+async function checkHealth() {
   try {
     const httpUrl = WS_URL.replace(/^ws/, 'http').replace(/\/ws$/, '/health');
-    const res = await fetch(httpUrl);
-    const body = await res.json();
-    if (body.status === 'ok' && body.checks?.db === 'ok') step('S1 salud del servidor', true, `mongo ${body.checks.mongo?.version ?? '?'}`);
-    else fail('S1 salud del servidor', JSON.stringify(body).slice(0, 120));
-  } catch (e) { fail('S1 salud del servidor', String(e).slice(0, 120)); process.exit(1); }
-
-  const A = connect(WS_URL); await A.open;
-  const B = connect(WS_URL); await B.open;
-  const C = connect(WS_URL); await C.open;
-  const socks = [A, B, C];
-  const alias = ['QaHost', 'QaP2', 'QaP3'];
-
-  // S2: crear sala.
-  A.send({ v: '1.0', type: 'room.create', requestId: 'qa-c', payload: { alias: alias[0], config: { rounds: 2, resultsSeconds: 5 } } });
-  const created = await A.next((m) => m.type === 'room.created').catch(() => null);
-  if (!created || created.payload.room.code.length !== 6) { fail('S2 crear sala', 'sin room.created'); process.exit(1); }
-  const code = created.payload.room.code;
-  const tok = [created.payload.session.sessionToken];
-  const pid = [created.payload.session.playerId];
-  step('S2 crear sala', true, `código ${code}`);
-
-  // S3: entran P2 y P3; el anfitrión los ve en tiempo real.
-  for (let i = 1; i <= 2; i++) {
-    socks[i].send({ v: '1.0', type: 'room.join', requestId: 'qa-j' + i, payload: { code, alias: alias[i] } });
-    const joined = await socks[i].next((m) => m.type === 'room.joined').catch(() => null);
-    if (!joined) { fail('S3 entrar jugadores', alias[i] + ' sin room.joined'); process.exit(1); }
-    tok.push(joined.payload.session.sessionToken);
-    pid.push(joined.payload.session.playerId);
-  }
-  await sleep(600);
-  const lobbyA = A.last('room.state');
-  const names = (lobbyA?.payload?.room?.players ?? []).map((p) => p.alias).sort().join(',');
-  step('S3 entrar jugadores', names === 'QaHost,QaP2,QaP3', `lobby: ${names}`);
-  const joinedBcast = A.messages.filter((m) => m.type === 'room.player_joined').length;
-  step('S4 actualizaciones en tiempo real', joinedBcast >= 2, `${joinedBcast} avisos player_joined en anfitrión`);
-
-  // S5: el anfitrión configura; los demás lo ven.
-  A.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u1', payload: { roomCode: code, sessionToken: tok[0], config: { rounds: 1, resultsSeconds: 3 } } });
-  const seenCfg = await B.next((m) => (m.type === 'room.config_updated' || m.type === 'room.state') && m.payload?.room?.config?.rounds === 1).catch(() => null);
-  step('S5 configurar partida', !!seenCfg && seenCfg.payload.room.config.resultsSeconds === 3, seenCfg ? `rounds=1 results=${seenCfg.payload.room.config.resultsSeconds}s visibles para P2` : 'P2 no vio el cambio');
-
-  // S6: invitado no puede configurar; valor inválido rechazado.
-  B.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u2', payload: { roomCode: code, sessionToken: tok[1], config: { rounds: 2 } } });
-  const rej1 = await B.next((m) => m.type === 'room.error').catch(() => null);
-  step('S6a invitado no configura', !!rej1 && /UNAUTHORIZED/i.test(rej1.payload?.code ?? ''), rej1?.payload?.code ?? 'sin error');
-  A.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u3', payload: { roomCode: code, sessionToken: tok[0], config: { rounds: 99 } } });
-  const rej2 = await A.next((m) => m.type === 'room.error').catch(() => null);
-  step('S6b config inválida rechazada', !!rej2, (rej2?.payload?.code ?? 'sin error') + ' (rechazo a nivel protocolo, sin requestId)');
-  A.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u4', payload: { roomCode: code, sessionToken: tok[0], config: { mode: 'adult' } } });
-  const rej3 = await A.next((m) => m.type === 'room.error' && (m.payload?.requestId === 'qa-u4' || m.requestId === 'qa-u4')).catch(() => null);
-  step('S6c adulto sin confirmación rechazado', !!rej3 && /18|confirm/i.test(rej3.payload?.message ?? ''), rej3?.payload?.code ?? 'sin error');
-
-  // S7: inicio; todos reciben el estado con la unidad activa.
-  A.send({ v: '1.0', type: 'match.start', requestId: 'qa-s', payload: { roomCode: code, sessionToken: tok[0] } });
-  const st0 = await A.next((m) => m.type === 'match.state' && m.payload?.match?.status === 'in_progress').catch(() => null);
-  step('S7 iniciar partida', !!st0, st0 ? `fase=${st0.payload.match.round?.phase}` : 'sin match in_progress');
-  for (const s of socks) s.send({ v: '1.0', type: 'match.get_state', requestId: 'qa-g', payload: { roomCode: code } });
-  await sleep(900);
-  // S8: la unidad ofrece las mismas respuestas a todos (6 opciones, sin autores,
-  // idénticas en los 3 clientes; match.hand legado queda vacío).
-  const offered = socks.map((s) => s.last('match.state')?.payload?.match?.round?.offeredAnswers ?? []);
-  const offeredOk = offered.every((o) => o.length === 6);
-  const identical = offered.every((o) => JSON.stringify(o.map((a) => a.id)) === JSON.stringify(offered[0].map((a) => a.id)));
-  const noAuthors = offered.flat().every((a) => a.id && a.text && !('playerId' in a) && !('alias' in a));
-  const handEmpty = socks.every((s) => (s.last('match.hand')?.payload?.hand ?? []).length === 0);
-  step('S8 respuestas de la unidad', offeredOk && identical && noAuthors && handEmpty, `opciones=${offered.map((o) => o.length).join('/')} idénticas=${identical} manoVacía=${handEmpty}`);
-
-  // S9: respuestas (cada jugador elige una carta distinta de la unidad).
-  const submittedTexts = [];
-  for (let i = 0; i < 3; i++) {
-    const opts = socks[i].last('match.state')?.payload?.match?.round?.offeredAnswers ?? [];
-    const pick = opts[i % Math.max(opts.length, 1)];
-    submittedTexts.push(pick?.text ?? '');
-    socks[i].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-a' + i, payload: { roomCode: code, sessionToken: tok[i], kind: 'card', cardId: pick?.id } });
-  }
-  await sleep(1800);
-  const voting = A.last('match.state');
-  const revealed = voting?.payload?.match?.round?.revealedAnswers ?? [];
-  const anonOk = revealed.length === 3 && revealed.every((a) => a.anonymousId && !('playerId' in a) && !('alias' in a));
-  step('S9 respuestas y revelado anónimo', voting?.payload?.match?.round?.phase === 'voting' && anonOk, `reveladas=${revealed.length}`);
-
-  // S10: auto-voto rechazado (cada uno vota la entrada con su propio texto;
-  // el servidor la rechaza porque conoce la autoría interna sin revelarla).
-  let selfRejected = 0, okVotes = 0;
-  for (let i = 0; i < 3; i++) {
-    const myIdx = revealed.findIndex((a) => a.text === submittedTexts[i]);
-    const order = myIdx >= 0 ? [myIdx, ...[0, 1, 2].filter((x) => x !== myIdx)] : [0, 1, 2];
-    if (myIdx >= 0) {
-      socks[i].send({ v: '1.0', type: 'match.cast_vote', requestId: 'qa-self' + i, payload: { roomCode: code, sessionToken: tok[i], anonymousAnswerId: revealed[myIdx].anonymousId } });
-      const err = await socks[i].next((m) => m.type === 'room.error').catch(() => null);
-      if (err) selfRejected++;
+    const response = await fetch(httpUrl);
+    const body = await response.json();
+    if (body.status === 'ok' && body.checks?.db === 'ok') {
+      step('S1 salud del servidor', true, `mongo ${body.checks.mongo?.version ?? '?'}`);
+      return true;
     }
-    for (const j of order) {
-      if (j === myIdx) continue;
-      socks[i].send({ v: '1.0', type: 'match.cast_vote', requestId: 'qa-v' + i + j, payload: { roomCode: code, sessionToken: tok[i], anonymousAnswerId: revealed[j].anonymousId } });
-      await sleep(500);
-      const cur = socks[i].last('match.state');
-      if ((cur?.payload?.match?.round?.votedPlayerIds ?? []).includes(pid[i])) { okVotes++; break; }
-    }
+    fail('S1 salud del servidor', JSON.stringify(body).slice(0, 120));
+  } catch (error) {
+    fail('S1 salud del servidor', String(error).slice(0, 120));
   }
-  step('S10a auto-voto rechazado', selfRejected === 3, `rechazos=${selfRejected}/3`);
-  step('S10b votos válidos', okVotes === 3, `${okVotes}/3 votaron`);
-
-  // S11: voto duplicado rechazado.
-  socks[0].send({ v: '1.0', type: 'match.cast_vote', requestId: 'qa-dup', payload: { roomCode: code, sessionToken: tok[0], anonymousAnswerId: revealed[0].anonymousId } });
-  const dupErr = await socks[0].next((m) => m.type === 'room.error').catch(() => null);
-  step('S11 voto duplicado rechazado', !!dupErr, dupErr?.payload?.code ?? 'sin error');
-
-  // S12: resultados coherentes en los 3 clientes.
-  await sleep(1200);
-  const resViews = socks.map((s) => s.last('match.state')?.payload?.match);
-  const allResults = resViews.every((m) => m?.round?.phase === 'results' && m?.round?.result);
-  const winners = JSON.stringify(resViews[0]?.round?.result?.winnerPlayerIds);
-  const sameWinners = resViews.every((m) => JSON.stringify(m?.round?.result?.winnerPlayerIds) === winners);
-  step('S12 resultados y puntuación', allResults && sameWinners, `ganadores=${winners} puntos=${JSON.stringify(resViews[0]?.round?.result?.pointsByPlayerId)}`);
-
-  // S13: final de partida.
-  const fin = await A.next((m) => m.type === 'match.state' && m.payload?.match?.status === 'finished', 30000).catch(() => null);
-  const oldId = fin?.payload?.match?.id;
-  step('S13 final de partida', !!fin, oldId ? `id=${String(oldId).slice(0, 8)}…` : 'sin finished');
-
-  // S14: revancha — no anfitrión rechazado, anfitrión OK con estado limpio.
-  B.send({ v: '1.0', type: 'match.rematch', requestId: 'qa-rx', payload: { roomCode: code, sessionToken: tok[1] } });
-  const rejR = await B.next((m) => m.type === 'room.error').catch(() => null);
-  step('S14a revancha no-anfitrión rechazada', !!rejR && /UNAUTHORIZED|ROOM_NOT_AVAILABLE|INVALID_COMMAND/.test(rejR.payload?.code ?? ''), rejR?.payload?.code ?? 'sin error');
-  A.send({ v: '1.0', type: 'match.rematch', requestId: 'qa-r1', payload: { roomCode: code, sessionToken: tok[0] } });
-  const re = await A.next((m) => m.type === 'match.state' && m.payload?.match?.status === 'in_progress' && m.payload?.match?.id !== oldId, 15000).catch(() => null);
-  const cleanState = re && re.payload.match.currentRoundIndex === 0 && Object.values(re.payload.match.scoresByPlayerId ?? {}).every((v) => v === 0);
-  step('S14b revancha del anfitrión', !!re && !!cleanState, re ? `nuevo id, ronda 0, puntos a cero` : 'sin rematch');
-  const stillValid = await B.next((m) => m.type === 'match.state' && m.payload?.match?.id === re?.payload?.match?.id, 8000).catch(() => null);
-  step('S14c sesiones siguen válidas', !!stillValid, 'P2 ve la nueva partida');
-
-  // S15: reconexión (simula recarga): cerrar socket y reconectar con el mismo token.
-  C.close();
-  await sleep(400);
-  const C2 = connect(WS_URL); await C2.open;
-  C2.send({ v: '1.0', type: 'room.reconnect', requestId: 'qa-re', payload: { roomCode: code, sessionToken: tok[2] } });
-  const rejoined = await C2.next((m) => m.type === 'room.joined').catch(() => null);
-  C2.send({ v: '1.0', type: 'match.get_state', requestId: 'qa-g2', payload: { roomCode: code } });
-  await sleep(800);
-  const reView = C2.last('match.state');
-  step('S15 reconexión', !!rejoined && reView?.payload?.match?.id === re?.payload?.match?.id, 'P3 reconecta y ve la revancha');
-  socks[2] = C2; // A partir de aquí P3 actúa con el socket reconectado (el anterior está cerrado).
-
-  // S16: envío duplicado y concurrencia: P1 envía 2 veces (carta), P2 texto
-  // libre y P3 carta, a la vez. Cada jugador conserva un solo envío.
-  const opts16 = C2.last('match.state')?.payload?.match?.round?.offeredAnswers ?? [];
-  const card16 = (idx) => ({ roomCode: code, sessionToken: tok[idx], kind: 'card', cardId: opts16[idx % Math.max(opts16.length, 1)]?.id });
-  const free16 = (idx, tag) => ({ roomCode: code, sessionToken: tok[idx], kind: 'free_text', text: 'respuesta extra de ' + alias[idx] + ' ' + tag });
-  socks[0].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-d1', payload: card16(0) });
-  socks[0].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-d2', payload: card16(0) });
-  await Promise.all([0, 1].map(() => sleep(200)));
-  await Promise.all([
-    (async () => socks[1].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-cc1', payload: free16(1, 'c') }))(),
-    (async () => socks[2].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-cc2', payload: card16(2) }))(),
-  ]);
-  await sleep(1500);
-  const afterDup = A.last('match.state');
-  const submitted = afterDup?.payload?.match?.round?.submittedPlayerIds ?? [];
-  step('S16 duplicados y concurrencia', new Set(submitted).size === 3 && afterDup?.payload?.match?.round?.phase === 'voting', `envíos únicos=${new Set(submitted).size}/3 fase=${afterDup?.payload?.match?.round?.phase}`);
-
-  for (const s of [...socks, C2]) { try { s.close(); } catch { /* noop */ } }
-  const failed = results.filter((r) => !r.ok);
-  console.log(`\nINFORME: ${results.length - failed.length}/${results.length} pasos superados${failed.length ? ' — FALLAN: ' + failed.map((f) => f.name).join(', ') : ''}.`);
-  process.exit(failed.length ? 1 : 0);
+  return false;
 }
 
-main().catch((e) => { console.error('E2E_ERROR', safeLogText(String(e)).slice(0, 200)); process.exit(1); });
+async function setupRoom(socks) {
+  const [host, playerTwo, playerThree] = socks;
+  const aliases = ['QaHost', 'QaP2', 'QaP3'];
+  host.send({ v: '1.0', type: 'room.create', requestId: 'qa-c', payload: { alias: aliases[0], config: { rounds: 2, resultsSeconds: 5 } } });
+  const created = await host.next((message) => message.type === 'room.created').catch(() => null);
+  if (!created || created.payload.room.code.length !== 6) {
+    fail('S2 crear sala', 'sin room.created');
+    throw new Error('No se pudo crear la sala de QA.');
+  }
+
+  const code = created.payload.room.code;
+  const tokens = [created.payload.session.sessionToken];
+  const playerIds = [created.payload.session.playerId];
+  step('S2 crear sala', true, `código ${code}`);
+
+  for (let index = 1; index <= 2; index++) {
+    socks[index].send({ v: '1.0', type: 'room.join', requestId: 'qa-j' + index, payload: { code, alias: aliases[index] } });
+    const joined = await socks[index].next((message) => message.type === 'room.joined').catch(() => null);
+    if (!joined) {
+      fail('S3 entrar jugadores', aliases[index] + ' sin room.joined');
+      throw new Error('No se pudieron incorporar todos los jugadores.');
+    }
+    tokens.push(joined.payload.session.sessionToken);
+    playerIds.push(joined.payload.session.playerId);
+  }
+
+  await sleep(600);
+  const lobby = host.last('room.state');
+  const names = (lobby?.payload?.room?.players ?? []).map((player) => player.alias).sort().join(',');
+  step('S3 entrar jugadores', names === 'QaHost,QaP2,QaP3', `lobby: ${names}`);
+  const joinedBroadcasts = host.messages.filter((message) => message.type === 'room.player_joined').length;
+  step('S4 actualizaciones en tiempo real', joinedBroadcasts >= 2, `${joinedBroadcasts} avisos player_joined en anfitrión`);
+
+  host.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u1', payload: { roomCode: code, sessionToken: tokens[0], config: { rounds: 1, resultsSeconds: 3 } } });
+  const seenConfig = await playerTwo.next((message) => (message.type === 'room.config_updated' || message.type === 'room.state') && message.payload?.room?.config?.rounds === 1).catch(() => null);
+  step('S5 configurar partida', !!seenConfig && seenConfig.payload.room.config.resultsSeconds === 3, seenConfig ? `rounds=1 results=${seenConfig.payload.room.config.resultsSeconds}s visibles para P2` : 'P2 no vio el cambio');
+
+  playerTwo.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u2', payload: { roomCode: code, sessionToken: tokens[1], config: { rounds: 2 } } });
+  const rejectedGuest = await playerTwo.next((message) => message.type === 'room.error').catch(() => null);
+  step('S6a invitado no configura', !!rejectedGuest && /UNAUTHORIZED/i.test(rejectedGuest.payload?.code ?? ''), rejectedGuest?.payload?.code ?? 'sin error');
+
+  host.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u3', payload: { roomCode: code, sessionToken: tokens[0], config: { rounds: 99 } } });
+  const rejectedConfig = await host.next((message) => message.type === 'room.error').catch(() => null);
+  step('S6b config inválida rechazada', !!rejectedConfig, (rejectedConfig?.payload?.code ?? 'sin error') + ' (rechazo a nivel protocolo, sin requestId)');
+
+  host.send({ v: '1.0', type: 'room.update_config', requestId: 'qa-u4', payload: { roomCode: code, sessionToken: tokens[0], config: { mode: 'adult' } } });
+  const rejectedAdult = await host.next((message) => message.type === 'room.error' && (message.payload?.requestId === 'qa-u4' || message.requestId === 'qa-u4')).catch(() => null);
+  step('S6c adulto sin confirmación rechazado', !!rejectedAdult && /18|confirm/i.test(rejectedAdult.payload?.message ?? ''), rejectedAdult?.payload?.code ?? 'sin error');
+
+  return { socks, aliases, code, tokens, playerIds };
+}
+
+async function startRound(context) {
+  const { socks, code, tokens } = context;
+  const [host] = socks;
+  host.send({ v: '1.0', type: 'match.start', requestId: 'qa-s', payload: { roomCode: code, sessionToken: tokens[0] } });
+  const started = await host.next((message) => message.type === 'match.state' && message.payload?.match?.status === 'in_progress').catch(() => null);
+  step('S7 iniciar partida', !!started, started ? `fase=${started.payload.match.round?.phase}` : 'sin match in_progress');
+
+  for (const socket of socks) socket.send({ v: '1.0', type: 'match.get_state', requestId: 'qa-g', payload: { roomCode: code } });
+  await sleep(900);
+
+  const offered = socks.map((socket) => socket.last('match.state')?.payload?.match?.round?.offeredAnswers ?? []);
+  const offeredOk = offered.every((options) => options.length === 6);
+  const identical = offered.every((options) => JSON.stringify(options.map((answer) => answer.id)) === JSON.stringify(offered[0].map((answer) => answer.id)));
+  const noAuthors = offered.flat().every((answer) => answer.id && answer.text && !('playerId' in answer) && !('alias' in answer));
+  const handEmpty = socks.every((socket) => (socket.last('match.hand')?.payload?.hand ?? []).length === 0);
+  step('S8 respuestas de la unidad', offeredOk && identical && noAuthors && handEmpty, `opciones=${offered.map((options) => options.length).join('/')} idénticas=${identical} manoVacía=${handEmpty}`);
+
+  const submittedTexts = [];
+  for (let index = 0; index < 3; index++) {
+    const options = socks[index].last('match.state')?.payload?.match?.round?.offeredAnswers ?? [];
+    const pick = options[index % Math.max(options.length, 1)];
+    submittedTexts.push(pick?.text ?? '');
+    socks[index].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-a' + index, payload: { roomCode: code, sessionToken: tokens[index], kind: 'card', cardId: pick?.id } });
+  }
+  await sleep(1800);
+  const voting = host.last('match.state');
+  const revealed = voting?.payload?.match?.round?.revealedAnswers ?? [];
+  const anonymous = revealed.length === 3 && revealed.every((answer) => answer.anonymousId && !('playerId' in answer) && !('alias' in answer));
+  step('S9 respuestas y revelado anónimo', voting?.payload?.match?.round?.phase === 'voting' && anonymous, `reveladas=${revealed.length}`);
+  return { revealed, submittedTexts };
+}
+
+async function castVotes(context, round) {
+  const { socks, code, tokens, playerIds } = context;
+  const { revealed, submittedTexts } = round;
+  let selfRejected = 0;
+  let validVotes = 0;
+
+  for (let index = 0; index < 3; index++) {
+    const ownIndex = revealed.findIndex((answer) => answer.text === submittedTexts[index]);
+    const order = ownIndex >= 0 ? [ownIndex, ...[0, 1, 2].filter((candidate) => candidate !== ownIndex)] : [0, 1, 2];
+    if (ownIndex >= 0) {
+      socks[index].send({ v: '1.0', type: 'match.cast_vote', requestId: 'qa-self' + index, payload: { roomCode: code, sessionToken: tokens[index], anonymousAnswerId: revealed[ownIndex].anonymousId } });
+      const error = await socks[index].next((message) => message.type === 'room.error').catch(() => null);
+      if (error) selfRejected++;
+    }
+
+    for (const candidate of order) {
+      if (candidate === ownIndex) continue;
+      socks[index].send({ v: '1.0', type: 'match.cast_vote', requestId: 'qa-v' + index + candidate, payload: { roomCode: code, sessionToken: tokens[index], anonymousAnswerId: revealed[candidate].anonymousId } });
+      await sleep(500);
+      const current = socks[index].last('match.state');
+      if ((current?.payload?.match?.round?.votedPlayerIds ?? []).includes(playerIds[index])) {
+        validVotes++;
+        break;
+      }
+    }
+  }
+
+  step('S10a auto-voto rechazado', selfRejected === 3, `rechazos=${selfRejected}/3`);
+  step('S10b votos válidos', validVotes === 3, `${validVotes}/3 votaron`);
+
+  socks[0].send({ v: '1.0', type: 'match.cast_vote', requestId: 'qa-dup', payload: { roomCode: code, sessionToken: tokens[0], anonymousAnswerId: revealed[0].anonymousId } });
+  const duplicateError = await socks[0].next((message) => message.type === 'room.error').catch(() => null);
+  step('S11 voto duplicado rechazado', !!duplicateError, duplicateError?.payload?.code ?? 'sin error');
+}
+
+async function verifyResultsAndRematch(context) {
+  const { socks, code, tokens } = context;
+  const [host, playerTwo] = socks;
+  await sleep(1200);
+  const resultViews = socks.map((socket) => socket.last('match.state')?.payload?.match);
+  const allResults = resultViews.every((match) => match?.round?.phase === 'results' && match?.round?.result);
+  const winnerIds = JSON.stringify(resultViews[0]?.round?.result?.winnerPlayerIds);
+  const sameWinners = resultViews.every((match) => JSON.stringify(match?.round?.result?.winnerPlayerIds) === winnerIds);
+  step('S12 resultados y puntuación', allResults && sameWinners, `ganadores=${winnerIds} puntos=${JSON.stringify(resultViews[0]?.round?.result?.pointsByPlayerId)}`);
+
+  const finished = await host.next((message) => message.type === 'match.state' && message.payload?.match?.status === 'finished', 30000).catch(() => null);
+  const oldId = finished?.payload?.match?.id;
+  step('S13 final de partida', !!finished, oldId ? `id=${String(oldId).slice(0, 8)}…` : 'sin finished');
+
+  playerTwo.send({ v: '1.0', type: 'match.rematch', requestId: 'qa-rx', payload: { roomCode: code, sessionToken: tokens[1] } });
+  const rejectedRematch = await playerTwo.next((message) => message.type === 'room.error').catch(() => null);
+  step('S14a revancha no-anfitrión rechazada', !!rejectedRematch && /UNAUTHORIZED|ROOM_NOT_AVAILABLE|INVALID_COMMAND/.test(rejectedRematch.payload?.code ?? ''), rejectedRematch?.payload?.code ?? 'sin error');
+
+  host.send({ v: '1.0', type: 'match.rematch', requestId: 'qa-r1', payload: { roomCode: code, sessionToken: tokens[0] } });
+  const rematch = await host.next((message) => message.type === 'match.state' && message.payload?.match?.status === 'in_progress' && message.payload?.match?.id !== oldId, 15000).catch(() => null);
+  const cleanState = rematch && rematch.payload.match.currentRoundIndex === 0 && Object.values(rematch.payload.match.scoresByPlayerId ?? {}).every((score) => score === 0);
+  step('S14b revancha del anfitrión', !!rematch && !!cleanState, rematch ? 'nuevo id, ronda 0, puntos a cero' : 'sin rematch');
+  const stillValid = await playerTwo.next((message) => message.type === 'match.state' && message.payload?.match?.id === rematch?.payload?.match?.id, 8000).catch(() => null);
+  step('S14c sesiones siguen válidas', !!stillValid, 'P2 ve la nueva partida');
+  return rematch;
+}
+
+async function reconnectAndTestConcurrency(context, rematch) {
+  const { socks, code, tokens, aliases } = context;
+  const previousPlayerThree = socks[2];
+  previousPlayerThree.close();
+  await sleep(400);
+  const reconnectedPlayer = connect(WS_URL);
+  await reconnectedPlayer.open;
+  socks[2] = reconnectedPlayer;
+  reconnectedPlayer.send({ v: '1.0', type: 'room.reconnect', requestId: 'qa-re', payload: { roomCode: code, sessionToken: tokens[2] } });
+  const rejoined = await reconnectedPlayer.next((message) => message.type === 'room.joined').catch(() => null);
+  reconnectedPlayer.send({ v: '1.0', type: 'match.get_state', requestId: 'qa-g2', payload: { roomCode: code } });
+  await sleep(800);
+  const restoredView = reconnectedPlayer.last('match.state');
+  step('S15 reconexión', !!rejoined && restoredView?.payload?.match?.id === rematch?.payload?.match?.id, 'P3 reconecta y ve la revancha');
+
+  const options = reconnectedPlayer.last('match.state')?.payload?.match?.round?.offeredAnswers ?? [];
+  const cardPayload = (index) => ({ roomCode: code, sessionToken: tokens[index], kind: 'card', cardId: options[index % Math.max(options.length, 1)]?.id });
+  const freeTextPayload = (index, tag) => ({ roomCode: code, sessionToken: tokens[index], kind: 'free_text', text: 'respuesta extra de ' + aliases[index] + ' ' + tag });
+  socks[0].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-d1', payload: cardPayload(0) });
+  socks[0].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-d2', payload: cardPayload(0) });
+  await Promise.all([0, 1].map(() => sleep(200)));
+  await Promise.all([
+    (async () => socks[1].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-cc1', payload: freeTextPayload(1, 'c') }))(),
+    (async () => socks[2].send({ v: '1.0', type: 'match.submit_answer', requestId: 'qa-cc2', payload: cardPayload(2) }))(),
+  ]);
+  await sleep(1500);
+  const afterDuplicate = socks[0].last('match.state');
+  const submitted = afterDuplicate?.payload?.match?.round?.submittedPlayerIds ?? [];
+  const uniqueSubmitted = new Set(submitted).size;
+  step('S16 duplicados y concurrencia', uniqueSubmitted === 3 && afterDuplicate?.payload?.match?.round?.phase === 'voting', `envíos únicos=${uniqueSubmitted}/3 fase=${afterDuplicate?.payload?.match?.round?.phase}`);
+}
+
+async function main() {
+  if (!(await checkHealth())) {
+    process.exitCode = 1;
+    return;
+  }
+
+  const sockets = [connect(WS_URL), connect(WS_URL), connect(WS_URL)];
+  try {
+    for (const socket of sockets) await socket.open;
+    const context = await setupRoom(sockets);
+    const round = await startRound(context);
+    await castVotes(context, round);
+    const rematch = await verifyResultsAndRematch(context);
+    await reconnectAndTestConcurrency(context, rematch);
+  } finally {
+    for (const socket of new Set(sockets)) {
+      try { socket.close(); } catch { /* noop */ }
+    }
+  }
+
+  const failed = results.filter((result) => !result.ok);
+  console.log(`\nINFORME: ${results.length - failed.length}/${results.length} pasos superados${failed.length ? ' — FALLAN: ' + failed.map((result) => result.name).join(', ') : ''}.`);
+  process.exitCode = failed.length ? 1 : 0;
+}
+
+main().catch((error) => {
+  console.error('E2E_ERROR', safeLogText(String(error)).slice(0, 200));
+  process.exitCode = 1;
+});
