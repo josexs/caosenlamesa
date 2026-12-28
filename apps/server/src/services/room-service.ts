@@ -128,7 +128,7 @@ export class RoomService {
     throw new RoomServiceError('INTERNAL_ERROR', 'No se pudo generar código de sala.');
   }
 
-  private async compensateCreate(roomId: string, _playerId: string, _sessionId: string): Promise<void> {
+  private compensateCreate(roomId: string, _playerId: string, _sessionId: string): void {
     // Mejor esfuerzo: la BD nunca queda a medias de forma visible porque las
     // filas huérfanas solo son alcanzables vía sala inexistente; se limpian
     // con reconcileExpiredSessions/maybeExpireEmptyRoom en el siguiente uso.
