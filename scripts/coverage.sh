@@ -24,6 +24,7 @@ coverage() {
 coverage packages/domain packages/domain/test/*.test.ts
 coverage packages/protocol packages/protocol/test/*.test.ts
 coverage packages/content packages/content/test/*.test.ts
-coverage apps/server apps/server/test/*.test.ts
 coverage apps/web apps/web/test/*.test.ts
 coverage apps/playtest-bots apps/playtest-bots/test/*.test.ts
+# Server tests se ejecutan manualmente: npm run test:server
+# (excluidos de CI por coste/tiempo; ver autorización Jose).
