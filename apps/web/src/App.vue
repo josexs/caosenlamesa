@@ -2021,64 +2021,40 @@ function resetRatingFeedback(questionCardId: string | null) {
 
     <!-- LOBBY -->
     <main v-else-if="view === 'lobby' && room" class="screen lobby">
-      <div class="lobby-head">
-        <div>
-          <p class="eyebrow">Sala lista para el desastre</p>
-          <h1 class="display">La mesa.</h1>
-          <p class="lede">Comparte el código. Cuando haya al menos 2 personas, {{ isHost ? 'pulsa empezar' : 'el anfitrión puede empezar' }}.</p>
-        </div>
-        <div class="code-box">
-          <span class="code-label">CÓDIGO DE SALA</span>
-          <div class="code-row">
-            <strong class="code">{{ room.code }}</strong>
-            <button class="copy-btn" @click="copyCode">Copiar</button>
-          </div>
-          <div class="invite-block">
-            <span class="code-label">INVITA A LA MESA</span>
-            <p class="code-hint">Pásalo y que entren sin registro.</p>
-            <div class="share-actions">
-              <button class="cta share-btn" @click="shareInvite">{{ canNativeShare ? 'Compartir sala' : 'Compartir enlace' }}</button>
-              <a class="cta ghost share-btn" :href="whatsappUrl" target="_blank" rel="noopener noreferrer">WhatsApp</a>
-              <button class="copy-btn" @click="copyInviteLink">Copiar enlace</button>
-            </div>
-            <div class="invite-row">
-              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
-            </div>
-            <div v-if="qrDataUrl" class="qr-block">
-              <img :src="qrDataUrl" width="180" height="180" alt="QR para unirse a la sala" class="qr-img" />
-              <p class="code-hint">Escanéalo y entra directo a esta sala.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div v-if="room.config.mode === 'adult'" class="adult-warning">
-        <strong>🔞 Sala Adulto (+18)</strong>
-        <p>Contenido para mayores de 18. Tu aceptación queda registrada al entrar.</p>
-        <button v-if="me && !room.players.find((p) => p.id === me!.playerId)?.adultAccepted" class="cta ghost" @click="acceptAdultInLobby">Aceptar aviso +18</button>
-      </div>
       <div class="lobby-layout">
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Jugadores <span class="count">{{ connectedPlayers.length }}/{{ room.config.maxPlayers }}</span></h2>
-            <span class="live-dot">en vivo</span>
+        <div class="lobby-main">
+          <div class="lobby-head">
+            <p class="eyebrow">Sala lista para el desastre</p>
+            <h1 class="display">La mesa.</h1>
+            <p class="lede">Comparte el código. Cuando haya al menos 2 personas, {{ isHost ? 'pulsa empezar' : 'el anfitrión puede empezar' }}.</p>
           </div>
-          <div class="players">
-            <div v-for="p in room.players" :key="p.id" class="player-row" :class="{ offline: p.connectionStatus !== 'connected', you: p.id === me?.playerId }">
-              <div class="avatar">{{ p.alias.slice(0, 2).toUpperCase() }}</div>
-              <div class="player-meta">
-                <strong>{{ p.alias }} <span v-if="p.id === me?.playerId" class="you-tag">(tú)</span></strong>
-                <small>{{ p.connectionStatus === 'connected' ? 'En la sala' : 'Reconectando…' }}</small>
-              </div>
-              <div class="player-tags">
-                <span v-if="p.isHost" class="tag host">ANFITRIÓN</span>
-                <span v-if="room.config.mode === 'adult'" class="tag" :class="p.adultAccepted ? 'on' : 'off'">{{ p.adultAccepted ? '+18 ✓' : '+18 …' }}</span>
-                <span class="tag" :class="p.connectionStatus === 'connected' ? 'on' : 'off'">{{ p.connectionStatus === 'connected' ? 'ONLINE' : 'OFF' }}</span>
+          <div v-if="room.config.mode === 'adult'" class="adult-warning">
+            <strong>🔞 Sala Adulto (+18)</strong>
+            <p>Contenido para mayores de 18. Tu aceptación queda registrada al entrar.</p>
+            <button v-if="me && !room.players.find((p) => p.id === me!.playerId)?.adultAccepted" class="cta ghost" @click="acceptAdultInLobby">Aceptar aviso +18</button>
+          </div>
+          <div class="panel players-panel">
+            <div class="panel-head">
+              <h2>Jugadores <span class="count">{{ connectedPlayers.length }}/{{ room.config.maxPlayers }}</span></h2>
+              <span class="live-dot">en vivo</span>
+            </div>
+            <div class="players">
+              <div v-for="p in room.players" :key="p.id" class="player-row" :class="{ offline: p.connectionStatus !== 'connected', you: p.id === me?.playerId }">
+                <div class="avatar">{{ p.alias.slice(0, 2).toUpperCase() }}</div>
+                <div class="player-meta">
+                  <strong>{{ p.alias }} <span v-if="p.id === me?.playerId" class="you-tag">(tú)</span></strong>
+                  <small>{{ p.connectionStatus === 'connected' ? 'En la sala' : 'Reconectando…' }}</small>
+                </div>
+                <div class="player-tags">
+                  <span v-if="p.isHost" class="tag host">ANFITRIÓN</span>
+                  <span v-if="room.config.mode === 'adult'" class="tag" :class="p.adultAccepted ? 'on' : 'off'">{{ p.adultAccepted ? '+18 ✓' : '+18 …' }}</span>
+                  <span class="tag" :class="p.connectionStatus === 'connected' ? 'on' : 'off'">{{ p.connectionStatus === 'connected' ? 'ONLINE' : 'OFF' }}</span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-        <div class="panel side-panel">
-          <p class="eyebrow">Reglas de esta partida</p>
+          <div class="panel side-panel" :class="{ editing: editingConfig }">
+            <p class="eyebrow">Reglas de esta partida</p>
           <template v-if="!editingConfig">
           <div class="rules">
             <div class="rule"><span>{{ room.config.mode === 'adult' ? '🔞' : room.config.mode === 'chaos' ? '🌀' : '🧸' }}</span><div><strong>Modo {{ modeLabel }}</strong></div></div>
@@ -2139,6 +2115,30 @@ function resetRatingFeedback(questionCardId: string | null) {
               <button class="link-btn" @click="refreshMatch">Comprobar estado</button>
             </p>
             <button class="cta ghost big full-mobile" @click="leave.request">Salir de la sala</button>
+          </div>
+          </div>
+        </div>
+        <div class="code-box">
+          <span class="code-label">CÓDIGO DE SALA</span>
+          <div class="code-row">
+            <strong class="code">{{ room.code }}</strong>
+            <button class="copy-btn" @click="copyCode">Copiar</button>
+          </div>
+          <div class="invite-block">
+            <span class="code-label">INVITA A LA MESA</span>
+            <p class="code-hint">Pásalo y que entren sin registro.</p>
+            <div class="share-actions">
+              <button class="cta share-btn" @click="shareInvite">{{ canNativeShare ? 'Compartir sala' : 'Compartir enlace' }}</button>
+              <a class="cta ghost share-btn" :href="whatsappUrl" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+              <button class="copy-btn" @click="copyInviteLink">Copiar enlace</button>
+            </div>
+            <div class="invite-row">
+              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
+            </div>
+            <div v-if="qrDataUrl" class="qr-block">
+              <img :src="qrDataUrl" width="180" height="180" alt="QR para unirse a la sala" class="qr-img" />
+              <p class="code-hint">Escanéalo y entra directo a esta sala.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -2680,22 +2680,35 @@ function resetRatingFeedback(questionCardId: string | null) {
 .mode-emoji { font-size: 1.6rem; }
 .adult-warning { background: rgba(251,43,129,.08); border: 1px solid rgba(251,43,129,.35); border-radius: 18px; padding: 16px; margin-bottom: 20px; }
 .adult-warning p { color: var(--muted); margin: 8px 0 12px; line-height: 1.5; }
-.lobby-head { display: grid; gap: 20px; margin: 10px 0 24px; align-items: end; }
-.code-box { background: var(--acid); color: #121018; padding: 20px; border-radius: 24px; transform: rotate(-1deg); box-shadow: 8px 8px 0 rgba(251,43,129,.45); max-width: 100%; }
+.lobby-layout { display: flex; flex-direction: column; gap: 14px; }
+.lobby-main { display: contents; }
+.lobby-head { order: 1; margin: 0; }
+.lobby-head .display { font-size: clamp(2.2rem, 8vw, 3.2rem); }
+.lobby-head .lede { margin-top: 10px; }
+.code-box { order: 2; background: var(--acid); color: #121018; padding: 16px; border-radius: 24px; transform: rotate(-.6deg); box-shadow: 8px 8px 0 rgba(251,43,129,.45); max-width: 100%; min-width: 0; }
+.lobby-layout .adult-warning { order: 3; margin: 0; }
+.players-panel { order: 4; }
+.side-panel { order: 5; }
 .code-label { font-size: .72rem; font-weight: 800; letter-spacing: .16em; }
-.code-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 8px; flex-wrap: wrap; }
-.code { font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(2rem, 10vw, 3.4rem); line-height: 1; }
-.copy-btn { background: #121018; color: var(--acid); border: 0; padding: 12px 16px; border-radius: 12px; font-weight: 800; cursor: pointer; min-height: 48px; min-width: 96px; }
-.code-hint { margin: 12px 0 0; font-size: .82rem; font-weight: 600; opacity: .75; }
-.invite-block { margin-top: 14px; display: grid; gap: 6px; }
-.invite-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.invite-url { flex: 1 1 220px; min-width: 0; background: rgba(0,0,0,.18); border: 1px dashed rgba(18,16,24,.45); border-radius: 10px; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; overflow-wrap: anywhere; }
-
-.share-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-.share-btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
-.qr-block { margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.qr-img { border-radius: 12px; background: #fff; padding: 8px; width: 180px; height: 180px; }
-.lobby-layout { display: grid; gap: 20px; }
+.code-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 6px; flex-wrap: wrap; }
+.code { font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(2rem, 8vw, 2.4rem); line-height: 1; }
+.copy-btn { background: #121018; color: var(--acid); border: 0; padding: 10px 14px; border-radius: 12px; font-weight: 800; cursor: pointer; min-height: 46px; min-width: 88px; }
+.code-hint { margin: 0; font-size: .82rem; font-weight: 600; opacity: .78; line-height: 1.4; }
+.invite-block { margin-top: 12px; display: grid; gap: 12px; }
+.invite-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.invite-url { flex: 1 1 auto; min-width: 0; max-width: 100%; background: rgba(0,0,0,.18); border: 1px dashed rgba(18,16,24,.45); border-radius: 10px; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .74rem; white-space: normal; overflow-wrap: anywhere; }
+.share-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; margin: 0; }
+.share-actions .share-btn:first-child { grid-column: 1 / -1; }
+.share-btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; padding: 11px 12px; font-size: .88rem; min-height: 46px; }
+.share-actions .copy-btn { min-width: 0; width: 100%; }
+.code-box .share-btn { background: #121018; color: #f6f2e8; border: 2px solid #121018; box-shadow: 4px 4px 0 rgba(18,16,24,.25); }
+.code-box .share-btn.ghost { background: #121018; color: #f6f2e8; border-color: #121018; }
+.code-box .cta.share-btn:hover:not(:disabled) { box-shadow: 6px 6px 0 rgba(18,16,24,.25); }
+.qr-block { margin-top: 2px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+.qr-block .code-hint { max-width: 28ch; }
+.qr-img { border-radius: 12px; background: #fff; padding: 8px; width: 176px; height: 176px; flex: 0 0 auto; }
+.cta:focus-visible, .copy-btn:focus-visible, .share-btn:focus-visible { outline: 3px solid var(--acid); outline-offset: 2px; }
+.code-box .cta:focus-visible, .code-box .copy-btn:focus-visible, .code-box .share-btn:focus-visible { outline-color: #121018; }
 .panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.6rem; }
 .count { color: var(--muted); font-size: 1rem; }
@@ -2883,14 +2896,52 @@ function resetRatingFeedback(questionCardId: string | null) {
   .create-layout { grid-template-columns: 1fr; max-width: none; }
   .screen.create { max-width: 760px; }
   .mode-cards { grid-template-columns: repeat(3, 1fr); }
-  .lobby-head { grid-template-columns: 1.2fr .8fr; }
-  .lobby-layout { grid-template-columns: 1.2fr .8fr; }
   .options { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; padding: 0; }
   .swipe-hint { display: none; }
   .vote-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .results-bottom { grid-template-columns: 1.2fr .8fr; }
   .sticky-action-inner { flex-direction: row; align-items: center; justify-content: space-between; }
   .action-btn { width: auto; min-width: 240px; }
+}
+@media (min-width: 1024px) {
+  .screen.lobby { padding-top: 20px; }
+  .lobby-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 16px; align-items: start; }
+  .lobby-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .lobby-head { grid-column: 1; grid-row: 1; margin: 0; }
+  .lobby-head .display { font-size: clamp(2.2rem, 4vw, 3.4rem); }
+  .lobby-head .lede { margin-top: 10px; font-size: .96rem; line-height: 1.5; }
+  .lobby-layout .panel { padding: 16px; border-radius: 24px; }
+  .players-panel .panel-head { margin-bottom: 10px; }
+  .players-panel .panel-head h2 { font-size: 1.4rem; }
+  .players-panel .players { max-height: 240px; overflow-y: auto; gap: 8px; padding-right: 4px; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: rgba(255,210,31,.45) transparent; }
+  .players-panel .players::-webkit-scrollbar { width: 6px; }
+  .players-panel .players::-webkit-scrollbar-thumb { background: rgba(255,210,31,.45); border-radius: 999px; }
+  .players-panel .player-row { padding: 10px 12px; gap: 10px; border-radius: 14px; }
+  .players-panel .avatar { width: 40px; height: 40px; border-radius: 13px; }
+  .side-panel { display: flex; flex-direction: column; gap: 12px; }
+  .side-panel .eyebrow { margin: 0; }
+  .side-panel .rules { order: 2; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+  .side-panel .rule { padding: 7px 0; gap: 10px; }
+  .side-panel .rule span { font-size: 1.1rem; }
+  .side-panel .rule strong { font-size: .9rem; margin-bottom: 2px; }
+  .side-panel .rule small { font-size: .78rem; line-height: 1.35; }
+  .side-panel > .lobby-cta-wrap { order: 1; margin-top: 0; gap: 8px; }
+  .side-panel .lobby-cta-wrap .cta { min-height: 44px; padding: 9px 14px; font-size: .9rem; }
+  .side-panel.editing { display: block; }
+  .side-panel.editing .lobby-cta-wrap { margin-top: 12px; }
+  .side-panel .muted-note { margin: 0; }
+  .code-box { grid-column: 2; grid-row: 1; align-self: start; padding: 18px; transform: rotate(-1deg); }
+  .code-box .code { font-size: clamp(2.2rem, 5vw, 2.8rem); }
+  .code-box .invite-block { margin-top: 12px; gap: 12px; }
+  .code-box .share-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .code-box .share-actions .share-btn:first-child { grid-column: auto; }
+  .code-box .share-btn { padding: 10px 12px; font-size: .86rem; min-height: 44px; }
+  .code-box .share-actions .copy-btn { width: auto; }
+  .code-box .copy-btn { min-height: 44px; padding: 10px 14px; }
+  .code-box .invite-url { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+  .code-box .qr-block { flex-direction: row; align-items: center; text-align: left; gap: 14px; margin-top: 0; }
+  .code-box .qr-img { width: 152px; height: 152px; padding: 6px; }
+  .code-box .qr-block .code-hint { margin: 0; max-width: none; flex: 1; min-width: 0; font-size: .86rem; }
 }
 @media (min-width: 1100px) {
   .demo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
