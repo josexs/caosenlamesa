@@ -101,21 +101,31 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        if: needs.changes.outputs.code == 'true'
-        run: npm run typecheck:ci
-
-      - name: Tests (PR, sin coverage)
+      - name: Typecheck + tests + build (PR, sin coverage, paralelo)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-        run: npm test
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run typecheck:ci & pid_tc=$!
+          npm run build & pid_build=$!
+          npm test & pid_test=$!
+          fail=0
+          wait $pid_tc || { echo "::error::Typecheck failed"; fail=1; }
+          wait $pid_build || { echo "::error::Build failed"; fail=1; }
+          wait $pid_test || { echo "::error::Tests failed"; fail=1; }
+          exit $fail
 
       # Cobertura completa solo en main/schedule/manual: alimenta Sonar.
+      - name: Typecheck (main/nightly)
+        if: github.event_name != 'pull_request'
+        run: npm run typecheck:ci
+
       - name: Tests with coverage (main/nightly)
         if: github.event_name != 'pull_request'
         run: npm run test:coverage
 
-      - name: Build
-        if: needs.changes.outputs.code == 'true'
+      - name: Build (main/nightly)
+        if: github.event_name != 'pull_request'
         run: npm run build
 
       - name: Docs-only PR
