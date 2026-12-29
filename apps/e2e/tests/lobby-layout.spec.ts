@@ -311,11 +311,15 @@ test('E2E-LOBBY-03 · móvil 390x844: una columna, QR centrado y sin overflow', 
   const cardCenter = m.codeBox.x + m.codeBox.w / 2;
   expect(Math.abs(qrCenter - cardCenter), 'QR centrado').toBeLessThanOrEqual(8);
   expect(m.shareDisplay, 'botones en grid').toBe('grid');
-  expect(m.shareButtons[0].w, 'Compartir a ancho completo').toBeGreaterThan(
-    m.shareButtons[1].w + 20,
+  const [sharePrimary, shareSecondary, shareCopy] = m.shareButtons;
+  expect(sharePrimary, 'botón compartir').toBeTruthy();
+  expect(shareSecondary, 'botón WhatsApp').toBeTruthy();
+  expect(shareCopy, 'botón copiar').toBeTruthy();
+  expect(sharePrimary!.w, 'Compartir a ancho completo').toBeGreaterThan(
+    shareSecondary!.w + 20,
   );
   expect(
-    Math.abs(m.shareButtons[1].w - m.shareButtons[2].w),
+    Math.abs(shareSecondary!.w - shareCopy!.w),
     'dos columnas',
   ).toBeLessThanOrEqual(2);
   expect(m.inviteUrlText).toContain(`#/join/${code}`);
