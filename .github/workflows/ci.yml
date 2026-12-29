@@ -120,7 +120,7 @@ jobs:
 
       - name: Docs-only PR
         if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
-        run: echo "PR solo docs: se omiten typecheck/tests/build/e2e pesado, check verde."
+        run: echo "PR solo docs - se omiten typecheck/tests/build/e2e pesado, check verde."
 
       - name: SonarCloud Scan
         if: github.event_name != 'pull_request'
@@ -164,7 +164,7 @@ jobs:
 
       - name: Docs-only PR
         if: needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.code != 'true'
-        run: echo "PR solo docs: e2e omitido, check verde."
+        run: echo "PR solo docs - e2e omitido, check verde."
 
       - name: Upload E2E artifacts
         if: failure() && needs.changes.outputs.code == 'true'
