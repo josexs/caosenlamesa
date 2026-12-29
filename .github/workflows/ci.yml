@@ -5,22 +5,79 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  schedule:
+    # Cobertura completa + Sonar (validación nocturna). No despliega.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
 
 # Solo lectura del código: el análisis de SonarCloud usa su token, pero no publica ni despliega.
 permissions:
   contents: read
 
-# Un run por rama: en PR se cancela el anterior al subir un commit nuevo.
-# En main no se cancela, para conservar trazabilidad de cada commit validado.
+# Un run por rama/PR: cancela el anterior al subir un commit nuevo.
+# En main/schedule no se cancela para conservar trazabilidad.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files=$(git diff --name-only "$base" "$head")
+          if [ -z "$files" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          docs_only=true
+          code=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              docs/*|*.md|LICENSE|.gitignore)
+                ;;
+              *)
+                docs_only=false
+                code=true
+                ;;
+            esac
+          done <<< "$files"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Changed files:"
+          echo "$files"
+          echo "docs_only=$docs_only code=$code"
+
   validate:
     name: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    needs: changes
+    timeout-minutes: 20
+    env:
+      FULL_COVERAGE: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,6 +92,7 @@ jobs:
           cache: npm
 
       - name: Cache mongodb-memory-server binary
+        if: needs.changes.outputs.code == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/mongodb-binaries
@@ -44,17 +102,28 @@ jobs:
         run: npm ci
 
       - name: Typecheck
+        if: needs.changes.outputs.code == 'true'
         run: npm run typecheck:ci
 
-      # Esta ejecución genera los LCOV que consume SonarCloud.
-      # Sustituye a npm run test: la suite se ejecuta una sola vez por PR.
-      - name: Tests with coverage
+      - name: Tests (PR, sin coverage)
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        run: npm test
+
+      # Cobertura completa solo en main/schedule/manual: alimenta Sonar.
+      - name: Tests with coverage (main/nightly)
+        if: github.event_name != 'pull_request'
         run: npm run test:coverage
 
       - name: Build
+        if: needs.changes.outputs.code == 'true'
         run: npm run build
 
+      - name: Docs-only PR
+        if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
+        run: echo "PR solo docs: se omiten typecheck/tests/build/e2e pesado, check verde."
+
       - name: SonarCloud Scan
+        if: github.event_name != 'pull_request'
         uses: SonarSource/sonarcloud-github-action@v5.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -62,6 +131,7 @@ jobs:
   e2e:
     name: e2e
     runs-on: ubuntu-latest
+    needs: changes
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -74,22 +144,30 @@ jobs:
           cache: npm
 
       - name: Cache Playwright browsers
+        if: needs.changes.outputs.code == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('apps/e2e/package.json', 'package-lock.json') }}
 
       - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
         run: npm ci
 
       - name: Install Chromium
+        if: needs.changes.outputs.code == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Browser E2E
+        if: needs.changes.outputs.code == 'true'
         run: npm run test:e2e
 
+      - name: Docs-only PR
+        if: needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.code != 'true'
+        run: echo "PR solo docs: e2e omitido, check verde."
+
       - name: Upload E2E artifacts
-        if: failure()
+        if: failure() && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: e2e-artifacts
