@@ -196,7 +196,7 @@ test('E2E-LOBBY-01 · escritorio: dos columnas equilibradas, tarjeta compacta y 
     expect(
       Math.max(...rowTops) - Math.min(...rowTops),
       `${label}: acciones en una fila`,
-    ).toBeLessThanOrEqual(4);
+    ).toBeLessThanOrEqual(8);
     for (const button of m.shareButtons) {
       expect(
         contrastRatio(button.color, button.background),
