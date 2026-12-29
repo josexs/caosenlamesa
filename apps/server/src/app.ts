@@ -145,7 +145,7 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
   await app.register(async (game) => {
     // Antes de estar listo no se aceptan acciones de juego ni conexiones WS:
     // evita crear salas con mazos o estado a medio inicializar.
-    game.addHook('onRequest', (_req, reply) => {
+    game.addHook('onRequest', async (_req, reply) => {
       if (!ctx.state.ready || !ctx.state.decksReady) {
         return reply.code(503).send({ status: 'not_ready', reason: 'initializing' });
       }
@@ -163,7 +163,7 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
   await app.register(async (admin) => {
     // El panel admin solo requiere Mongo conectado (no mazos publicados):
     // permite purgar salas y gestionar contenido con base vacía.
-    admin.addHook('onRequest', (_req, reply) => {
+    admin.addHook('onRequest', async (_req, reply) => {
       if (!ctx.state.ready) {
         return reply.code(503).send({ status: 'not_ready', reason: 'initializing' });
       }
