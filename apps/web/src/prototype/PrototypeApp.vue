@@ -203,14 +203,16 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
   <div class="app" :data-mode="mode">
     <div class="bg-noise"></div>
     <header class="topbar">
-      <button class="brand" @click="isDemo ? exitDemo() : go('home')" aria-label="Ir al inicio">
-        <BrandMark />
-      </button>
-      <nav v-if="!isDemo" class="topnav">
-        <button class="navpill" :class="{active: screen==='design-lab'}" @click="go('design-lab')">Lab</button>
-        <button class="navpill" :class="{active: screen!=='design-lab'}" @click="go('home')">Prototipo</button>
-      </nav>
-      <span v-else class="navpill demo-pill">Demo en solitario</span>
+      <div class="topbar-inner">
+        <button class="brand" @click="isDemo ? exitDemo() : go('home')" aria-label="Ir al inicio">
+          <BrandMark />
+        </button>
+        <nav v-if="!isDemo" class="topnav">
+          <button class="navpill" :class="{active: screen==='design-lab'}" @click="go('design-lab')">Lab</button>
+          <button class="navpill" :class="{active: screen!=='design-lab'}" @click="go('home')">Prototipo</button>
+        </nav>
+        <span v-else class="navpill demo-pill">Demo en solitario</span>
+      </div>
     </header>
 
     <!-- ADULT GATE (prototype simulation) -->
@@ -688,7 +690,8 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
   padding-bottom: env(safe-area-inset-bottom);
 }
 .bg-noise { position: fixed; inset: 0; background-image: radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 18px 18px; pointer-events: none; opacity: .5; }
-.topbar { position: sticky; top: 0; z-index: 30; display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:56px; padding:10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); background: rgba(22,19,31,0.96); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.14); box-sizing:border-box; }
+.topbar { position: sticky; top: 0; z-index: 30; background: rgba(22,19,31,0.96); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.14); }
+.topbar-inner { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; max-width:1240px; margin:0 auto; min-height:56px; padding:10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); box-sizing:border-box; }
 .brand { display:flex; align-items:center; gap:10px; background:none; border:0; color:inherit; padding:0; cursor:pointer; min-height:44px; min-width:0; }
 .topnav { display:flex; gap:8px; min-width:0; }
 .navpill { background:transparent; color:var(--muted); border:1px solid var(--line); padding:10px 14px; border-radius:999px; font-weight:700; font-size:.85rem; cursor:pointer; min-height:44px; white-space:nowrap; }
@@ -965,7 +968,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
 
 /* RESPONSIVE */
 @media (min-width: 760px) {
-  .topbar { min-height:64px; padding-left:28px; padding-right:28px; }
+  .topbar-inner { min-height:64px; padding-left:28px; padding-right:28px; }
   .screen { padding:32px 28px 56px; }
   .hero { grid-template-columns: 1.1fr .9fr; min-height:68vh; align-items:center; }
   .hero-cards { display:block; }
@@ -992,7 +995,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
 }
 @media (max-width: 420px) {
   .score-row { grid-template-columns: 30px 38px minmax(0,1fr) auto; gap:8px; padding:10px; }
-  .topbar { padding:10px 12px; padding-top: calc(10px + env(safe-area-inset-top)); }
+  .topbar-inner { padding:10px 12px; padding-top: calc(10px + env(safe-area-inset-top)); }
   .code { font-size:2.2rem; }
   .question-card { padding:20px 16px; }
   .winner-card { padding:22px 16px; }
