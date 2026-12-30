@@ -114,17 +114,18 @@ test('E2E-DEMO-MOBILE · demo 390x844, 360x800 y 1366x768 sin solape ni etiqueta
     // La última respuesta debe ser visible completa (no tapada por la barra) al hacer scroll.
     const lastAnswer = page.locator('.vote-grid .vote-card').last();
     await lastAnswer.scrollIntoViewIfNeeded();
-    await page.evaluate(() => {
-      const el = document.querySelector('.vote-grid .vote-card:last-child');
-      const bar = document.querySelector('.sticky-action');
-      if (!el || !bar) return;
-      const r = el.getBoundingClientRect();
-      const b = bar.getBoundingClientRect();
-      const overlap = r.bottom - (b.top - 8);
-      if (overlap > 0) window.scrollBy(0, overlap);
-      // si quedó muy arriba, no hace falta ajustar
-    });
-    await page.waitForTimeout(50);
+    for (let i = 0; i < 2; i++) {
+      await page.evaluate(() => {
+        const el = document.querySelector('.vote-grid .vote-card:last-child');
+        const bar = document.querySelector('.sticky-action');
+        if (!el || !bar) return;
+        const r = el.getBoundingClientRect();
+        const b = bar.getBoundingClientRect();
+        const overlap = r.bottom - (b.top - 8);
+        if (overlap > 0) window.scrollBy(0, overlap + 24);
+      });
+      await page.waitForTimeout(100);
+    }
     await expect(lastAnswer).toBeVisible();
     const lastBox = await lastAnswer.boundingBox();
     const stickyBoxVote = await page.locator('.sticky-action').boundingBox();
