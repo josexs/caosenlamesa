@@ -6,6 +6,7 @@ test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos'
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 360, height: 800 },
+    { width: 1366, height: 768 },
   ] as const) {
     const label = `${viewport.width}x${viewport.height}`;
     const ana = await newPlayer(`Ana-${label}`, {
@@ -43,14 +44,24 @@ test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos'
 
     const sendBox = await send.boundingBox();
     const stickyBox = await sticky.boundingBox();
+    const summaryBox = await page.locator('.sticky-summary').boundingBox();
     expect(sendBox, `${label}: send box`).not.toBeNull();
     expect(stickyBox, `${label}: sticky box`).not.toBeNull();
+    expect(summaryBox, `${label}: summary box`).not.toBeNull();
     // El botón debe quedar dentro del viewport y dentro de la barra.
     expect(sendBox!.y).toBeGreaterThanOrEqual(0);
     expect(sendBox!.y + sendBox!.height).toBeLessThanOrEqual(
       viewport.height + 1,
     );
     expect(sendBox!.y).toBeGreaterThanOrEqual(stickyBox!.y - 1);
+    // Texto/contador y botón no deben solaparse.
+    const intersects = !(
+      summaryBox!.x + summaryBox!.width <= sendBox!.x + 2 ||
+      sendBox!.x + sendBox!.width <= summaryBox!.x + 2 ||
+      summaryBox!.y + summaryBox!.height <= sendBox!.y + 2 ||
+      sendBox!.y + sendBox!.height <= summaryBox!.y + 2
+    );
+    expect(intersects, `${label}: summary/button overlap`).toBe(false);
 
     // No debe haber solape horizontal de documento.
     const scrollWidth = await page.evaluate(() => ({
@@ -114,10 +125,19 @@ test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos'
     await expect(confirm).toBeVisible();
     await expect(confirm).toBeEnabled();
     const confirmBox = await confirm.boundingBox();
+    const summaryBoxVote = await page.locator('.sticky-summary').boundingBox();
     expect(confirmBox, `${label}: confirm box`).not.toBeNull();
+    expect(summaryBoxVote, `${label}: summary vote box`).not.toBeNull();
     expect(confirmBox!.y + confirmBox!.height).toBeLessThanOrEqual(
       viewport.height + 1,
     );
+    const intersectsVote = !(
+      summaryBoxVote!.x + summaryBoxVote!.width <= confirmBox!.x + 2 ||
+      confirmBox!.x + confirmBox!.width <= summaryBoxVote!.x + 2 ||
+      summaryBoxVote!.y + summaryBoxVote!.height <= confirmBox!.y + 2 ||
+      confirmBox!.y + confirmBox!.height <= summaryBoxVote!.y + 2
+    );
+    expect(intersectsVote, `${label}: vote summary/button overlap`).toBe(false);
     await confirm.click();
     await expect(page.getByText('Fin de la demo')).toBeVisible();
     // En resultados no hay barra fija: el footer puede volver.

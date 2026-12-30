@@ -30,7 +30,10 @@ import {
   noticeAfterEnteringAdmin,
   restoreDeadlineMs,
   retryRestoreAction,
+  parseInviteCode,
   parseInviteCodeHash,
+  legacyHashToPath,
+  normalizePathname,
   rotateSessionGeneration,
   shouldAutoRestartRestore,
   shouldPreserveDraftOnEntry,
@@ -423,6 +426,24 @@ test('invitación: al salir de administración se aplica antes de reescribir el 
   assert.equal(inviteCodeBeforeLeavingAdmin(true, null), null);
   // Fuera de admin el listener ya lo capturó: no se pisa lo que el usuario escribe.
   assert.equal(inviteCodeBeforeLeavingAdmin(false, '#/join/AB12'), null);
+});
+
+test('invitación: ruta limpia /join/CODIGO también se acepta (y legacy hash sigue)', () => {
+  assert.equal(parseInviteCode('/join/AB12'), 'AB12');
+  assert.equal(parseInviteCode('/join/ab12/'), 'AB12');
+  assert.equal(parseInviteCode('/join/CAOS-42'), 'CAOS-42');
+  assert.equal(parseInviteCode('/join/'), null);
+  assert.equal(parseInviteCode('/admin'), null);
+  assert.equal(parseInviteCodeHash('#/join/AB12'), 'AB12');
+  assert.equal(legacyHashToPath('#/join/AB12'), '/join/AB12');
+  assert.equal(legacyHashToPath('#/join/caos-42/'), '/join/CAOS-42');
+  assert.equal(legacyHashToPath('#/demo'), '/demo');
+  assert.equal(legacyHashToPath('#/prototype'), '/prototype');
+  assert.equal(legacyHashToPath('#/admin'), '/admin');
+  assert.equal(legacyHashToPath('#/'), '/');
+  assert.equal(legacyHashToPath(''), null);
+  assert.equal(normalizePathname('/join/AB12/'), '/join/AB12');
+  assert.equal(normalizePathname('/'), '/');
 });
 
 test('aviso de partida terminada: se muestra fuera del Admin y se retira al entrar', () => {

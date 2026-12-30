@@ -1,45 +1,44 @@
 /**
- * Idempotent one-shot browser resources (clock interval + hashchange listener).
+ * Recursos de navegador de un solo uso (reloj + listener de ubicación).
  *
- * Content Studio and the game share the same App.vue instance: returning from
- * admin must resume the game without duplicating timers or listeners, and
- * disposal must release them exactly once. DOM-free so node:test can drive it
- * with a fake target.
+ * Content Studio y el juego comparten la misma instancia de App.vue: volver
+ * del admin debe reanudar el juego sin duplicar timers ni listeners, y dispose
+ * debe liberarlos exactamente una vez. Sin DOM para poder probarlo con un fake.
  */
 export interface OnceResourceTarget {
   setInterval(handler: () => void, ms: number): number;
   clearInterval(id: number): void;
-  addEventListener(type: 'hashchange', handler: () => void): void;
-  removeEventListener(type: 'hashchange', handler: () => void): void;
+  addEventListener(type: 'popstate', handler: () => void): void;
+  removeEventListener(type: 'popstate', handler: () => void): void;
 }
 
 export interface OnceResources {
-  /** Start the clock at most once; later calls are no-ops. */
+  /** Arranca el reloj como máximo una vez; llamadas posteriores son no-op. */
   ensureClock(tick: () => void, ms?: number): void;
-  /** Attach the hashchange listener at most once; later calls are no-ops. */
-  ensureHashListener(handler: () => void): void;
-  /** Release whatever was started. Safe to call more than once. */
+  /** Adjunta el listener de ubicación (popstate) como máximo una vez. */
+  ensureLocationListener(handler: () => void): void;
+  /** Libera lo que se haya arrancado. Seguro llamarlo más de una vez. */
   dispose(): void;
 }
 
 export function createOnceResources(target: OnceResourceTarget): OnceResources {
   let clockId: number | null = null;
-  let hashHandler: (() => void) | null = null;
+  let locationHandler: (() => void) | null = null;
   return {
     ensureClock(tick, ms = 500) {
       if (clockId !== null) return;
       clockId = target.setInterval(tick, ms);
     },
-    ensureHashListener(handler) {
-      if (hashHandler) return;
-      hashHandler = handler;
-      target.addEventListener('hashchange', handler);
+    ensureLocationListener(handler) {
+      if (locationHandler) return;
+      locationHandler = handler;
+      target.addEventListener('popstate', handler);
     },
     dispose() {
       if (clockId !== null) target.clearInterval(clockId);
       clockId = null;
-      if (hashHandler) target.removeEventListener('hashchange', hashHandler);
-      hashHandler = null;
+      if (locationHandler) target.removeEventListener('popstate', locationHandler);
+      locationHandler = null;
     },
   };
 }

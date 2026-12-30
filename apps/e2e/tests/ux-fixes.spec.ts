@@ -103,7 +103,8 @@ test('E2E-UX3 · lobby: enlace de invitación completo visible', async ({
 
   const invite = ana.page.getByTestId('invite-link');
   await expect(invite).toBeVisible();
-  await expect(invite).toContainText(`#/join/${code}`);
+  await expect(invite).toContainText(`/join/${code}`);
+  await expect(invite).not.toContainText('#/join/');
   await expect(invite).toContainText(/^http/);
 });
 

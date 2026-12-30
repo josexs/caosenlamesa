@@ -27,13 +27,13 @@ function fakeTarget() {
       calls.push(`clearInterval:${id}`);
     },
     addEventListener(type, handler) {
-      assert.equal(type, 'hashchange');
+      assert.equal(type, 'popstate');
       assert.equal(listeners.has(handler), false, 'listener duplicado');
       listeners.add(handler);
       calls.push('addEventListener');
     },
     removeEventListener(type, handler) {
-      assert.equal(type, 'hashchange');
+      assert.equal(type, 'popstate');
       assert.equal(
         listeners.delete(handler),
         true,
@@ -45,16 +45,16 @@ function fakeTarget() {
   return { target, calls, intervals, listeners };
 }
 
-test('ensureClock y ensureHashListener arrancan una sola vez', () => {
+test('ensureClock y ensureLocationListener arrancan una sola vez', () => {
   const { target, calls, intervals, listeners } = fakeTarget();
   const resources = createOnceResources(target);
   const tick = () => undefined;
-  const onHash = () => undefined;
+  const onLocation = () => undefined;
 
   resources.ensureClock(tick);
   resources.ensureClock(tick);
-  resources.ensureHashListener(onHash);
-  resources.ensureHashListener(onHash);
+  resources.ensureLocationListener(onLocation);
+  resources.ensureLocationListener(onLocation);
 
   assert.deepEqual(calls, ['setInterval:1', 'addEventListener']);
   assert.equal(intervals.size, 1);
@@ -65,7 +65,7 @@ test('dispose libera el reloj y el listener exactamente una vez', () => {
   const { target, calls, intervals, listeners } = fakeTarget();
   const resources = createOnceResources(target);
   resources.ensureClock(() => undefined);
-  resources.ensureHashListener(() => undefined);
+  resources.ensureLocationListener(() => undefined);
 
   resources.dispose();
   resources.dispose();
@@ -86,7 +86,7 @@ test('tras dispose, el ciclo puede arrancar de nuevo sin reutilizar ids', () => 
   resources.ensureClock(() => undefined);
   resources.dispose();
   resources.ensureClock(() => undefined);
-  resources.ensureHashListener(() => undefined);
+  resources.ensureLocationListener(() => undefined);
   assert.deepEqual(calls, [
     'setInterval:1',
     'clearInterval:1',
@@ -100,7 +100,7 @@ test('alternar varias veces no duplica ni filtra recursos', () => {
   const resources = createOnceResources(target);
   for (let i = 0; i < 5; i++) {
     resources.ensureClock(() => undefined);
-    resources.ensureHashListener(() => undefined);
+    resources.ensureLocationListener(() => undefined);
   }
   assert.equal(intervals.size, 1);
   assert.equal(listeners.size, 1);

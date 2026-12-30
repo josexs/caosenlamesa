@@ -435,32 +435,70 @@ export function classifyRoomError(opts: {
 }
 
 /**
- * Enlace de invitación `#/join/CODIGO` (generado por "Copiar código"): extrae
- * el código normalizado o null si el hash no es una invitación. El servidor
- * valida el código al unirse; aquí solo se pre-rellena (el alias lo pone el
- * usuario, así que nunca hay auto-join).
+ * Extrae el código de invitación de una ruta limpia (`/join/CODE`) o de un
+ * hash legacy (`#/join/CODE`). El servidor valida el código al unirse; aquí
+ * solo se pre-rellena (el alias lo pone el usuario, así que nunca hay auto-join).
  */
+export function parseInviteCode(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const v = value.trim();
+  let m = /^\/join\/([A-Za-z0-9-]{1,16})\/?$/.exec(v);
+  if (m?.[1]) return m[1].toUpperCase();
+  m = /^#\/join\/([A-Za-z0-9-]{1,16})\/?$/.exec(v);
+  if (m?.[1]) return m[1].toUpperCase();
+  return null;
+}
+
+/** Compatibilidad: nombre anterior basado en hash. */
 export function parseInviteCodeHash(hash: string | null | undefined): string | null {
-  if (!hash) return null;
-  const m = /^#\/join\/([A-Za-z0-9-]{1,16})\/?$/.exec(hash.trim());
-  if (!m || !m[1]) return null;
-  return m[1].toUpperCase();
+  return parseInviteCode(hash);
 }
 
 /**
  * Código de invitación que hay que aplicar ANTES de salir de Content Studio.
  *
- * En administración no hay listener `hashchange`, así que un `#/join/CODE`
- * fijado allí (enlace pegado, atrás del navegador) se perdería si `goHome()`
- * sobrescribe el hash primero. Fuera de administración el listener ya lo
- * capturó al cambiar el hash: no se reaplica para no pisar el código que el
- * usuario esté escribiendo.
+ * En administración no hay listener de ubicación activo, así que una ruta de
+ * invitación fijada allí (enlace pegado, atrás del navegador) se perdería si
+ * `goHome()` sobrescribe la URL primero. Fuera de administración el listener
+ * ya lo capturó: no se reaplica para no pisar el código que el usuario esté
+ * escribiendo.
  */
 export function inviteCodeBeforeLeavingAdmin(
   fromAdmin: boolean,
-  hash: string | null | undefined,
+  location:
+    | { pathname?: string | null; hash?: string | null }
+    | string
+    | null
+    | undefined,
 ): string | null {
-  return fromAdmin ? parseInviteCodeHash(hash) : null;
+  if (!fromAdmin) return null;
+  if (typeof location === 'string' || location == null) return parseInviteCode(location);
+  return parseInviteCode(location.pathname) ?? parseInviteCode(location.hash);
+}
+
+/**
+ * Convierte hashes legacy (`#/join/CODE`, `#/demo`, `#/prototype`, `#/admin`, `#/`)
+ * a rutas limpias. Devuelve null si no hay redirección que aplicar.
+ */
+export function legacyHashToPath(hash: string | null | undefined): string | null {
+  if (!hash) return null;
+  const h = hash.trim();
+  if (!h || h === '#') return null;
+  const invite = parseInviteCode(h);
+  if (invite && /^#\/join\//i.test(h)) return `/join/${encodeURIComponent(invite)}`;
+  if (h === '#/demo' || h === '#/demo/') return '/demo';
+  if (h === '#/prototype' || h === '#/prototype/') return '/prototype';
+  if (h === '#/admin' || h === '#/admin/') return '/admin';
+  if (h === '#/' || h === '#/home') return '/';
+  return null;
+}
+
+/** Normaliza un pathname para comparaciones de rutas. */
+export function normalizePathname(pathname: string): string {
+  let p = pathname || '/';
+  if (!p.startsWith('/')) p = `/${p}`;
+  while (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+  return p || '/';
 }
 
 /**
