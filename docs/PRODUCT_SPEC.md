@@ -2,7 +2,7 @@
 
 **Version:** MVP 1.0  
 **Status:** Approved functional baseline  
-**Repository:** `josexs/questions-app`  
+**Repository:** `josexs/caosenlamesa`  
 **Development branch:** `feat/party-card-game`  
 **Initial language:** Spanish  
 **Product format:** Mobile-first web application  

@@ -2459,7 +2459,7 @@ function resetRatingFeedback(questionCardId: string | null) {
         <h2 id="legal-title" class="modal-title">{{ legalTitle }}</h2>
         <div class="legal-body">
           <template v-if="legalDoc === 'privacy'">
-            <p><strong>Responsable:</strong> equipo del proyecto Caos en la Mesa. Contacto: <a class="legal-link" href="https://github.com/josexs/questions-app/issues" target="_blank" rel="noopener noreferrer">repositorio público del proyecto</a>.</p>
+            <p><strong>Responsable:</strong> equipo del proyecto Caos en la Mesa. Contacto: <a class="legal-link" href="https://github.com/josexs/caosenlamesa/issues" target="_blank" rel="noopener noreferrer">repositorio público del proyecto</a>.</p>
             <p>No necesitas cuenta ni correo: juegas con un alias.</p>
             <p>Durante la partida guardamos tu alias, tus respuestas (incluidas las de texto libre), tus votos y tu puntuación para poder mostrar la sala, los resultados y la clasificación. En modo +18 solo se guarda la confirmación de mayoría de edad necesaria para entrar a la sala.</p>
             <p><strong>Retención:</strong> las salas de espera inactivas caducan a las 24 horas y las salas terminadas o caducadas se eliminan a los 7 días. El historial de partidas archivado se conserva hasta 90 días y las valoraciones de preguntas se eliminan junto con su partida. La ventana de reconexión es de 2 minutos. Los registros técnicos del alojamiento pueden conservarse algo más.</p>
@@ -2473,7 +2473,7 @@ function resetRatingFeedback(questionCardId: string | null) {
           </template>
           <template v-else-if="legalDoc === 'contact'">
             <p>Para soporte o sugerencias, abre una incidencia en el repositorio público del proyecto:</p>
-            <p><a class="legal-link" href="https://github.com/josexs/questions-app" target="_blank" rel="noopener noreferrer">github.com/josexs/questions-app</a></p>
+            <p><a class="legal-link" href="https://github.com/josexs/caosenlamesa" target="_blank" rel="noopener noreferrer">github.com/josexs/caosenlamesa</a></p>
             <p>Indica solo el código de sala. No publiques alias, respuestas ni datos sensibles.</p>
           </template>
           <template v-else>

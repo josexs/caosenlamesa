@@ -28,7 +28,7 @@ const simpleFactory: QRFactory = () => ({
 
 test('qrToSvg: genera SVG con rejilla y colores configurables', () => {
   installFakeQr(simpleFactory);
-  const svg = qrToSvg('https://questions-web-zeta.vercel.app/#/join/ABC123', { size: 220, margin: 2, fg: '#ff0000', bg: '#00ff00' });
+  const svg = qrToSvg('https://caosenlamesa.vercel.app/#/join/ABC123', { size: 220, margin: 2, fg: '#ff0000', bg: '#00ff00' });
   assert.match(svg, /^<svg /);
   assert.match(svg, /viewBox="0 0 220 220"/);
   assert.match(svg, /fill="#00ff00"/);
@@ -39,7 +39,7 @@ test('qrToSvg: genera SVG con rejilla y colores configurables', () => {
 
 test('qrToDataUrlAsync: usa el generador ya cargado y devuelve data URL', async () => {
   installFakeQr(simpleFactory);
-  const url = await qrToDataUrlAsync('https://questions-web-zeta.vercel.app/#/join/ABC123');
+  const url = await qrToDataUrlAsync('https://caosenlamesa.vercel.app/#/join/ABC123');
   assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'));
   assert.ok(decodeURIComponent(url).includes('<svg'));
 });

@@ -11,8 +11,8 @@ test('enlace de invitación: usa URL canónica y ruta limpia /join/CODE', () => 
 
 test('enlace de invitación: recorta barra final', () => {
   assert.equal(
-    inviteLink('https://questions-web-zeta.vercel.app/', 'CAOS-42'),
-    'https://questions-web-zeta.vercel.app/join/CAOS-42',
+    inviteLink('https://caosenlamesa.vercel.app/', 'CAOS-42'),
+    'https://caosenlamesa.vercel.app/join/CAOS-42',
   );
 });
 

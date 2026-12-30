@@ -9,15 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/josexs/questions-app/actions/workflows/ci.yml"><img src="https://github.com/josexs/questions-app/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/josexs/caosenlamesa/actions/workflows/ci.yml"><img src="https://github.com/josexs/caosenlamesa/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://sonarcloud.io/project/overview?id=josexs_question-app"><img src="https://sonarcloud.io/api/project_badges/measure?project=josexs_question-app&metric=alert_status" alt="Quality Gate Status"></a>
   <a href="https://sonarcloud.io/project/overview?id=josexs_question-app"><img src="https://sonarcloud.io/api/project_badges/measure?project=josexs_question-app&metric=coverage" alt="Coverage"></a>
 </p>
 
 <p align="center">
-  <a href="https://questions-web-zeta.vercel.app/"><strong>Play</strong></a> ·
+  <a href="https://caosenlamesa.vercel.app/"><strong>Play</strong></a> ·
   <a href="docs/PRODUCT_SPEC.md">Documentation</a> ·
-  <a href="https://github.com/josexs/questions-app">GitHub</a>
+  <a href="https://github.com/josexs/caosenlamesa">GitHub</a>
 </p>
 
 > **Project status:** playable MVP under active development. This repository is not a public launch announcement; features and product decisions may still evolve.
@@ -94,8 +94,8 @@ There is no Redis dependency in the current MVP and gameplay does not require a 
 Requirements: Node.js 22+, npm 10+ and a MongoDB instance accessible from the server.
 
 ```bash
-git clone https://github.com/josexs/questions-app.git
-cd questions-app
+git clone https://github.com/josexs/caosenlamesa.git
+cd caosenlamesa
 npm ci
 cp .env.example .env   # then set MONGODB_URI and MONGODB_DB
 ```

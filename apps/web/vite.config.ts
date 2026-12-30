@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
-const DEFAULT_SITE_URL = 'https://questions-web-zeta.vercel.app';
+const DEFAULT_SITE_URL = 'https://caosenlamesa.vercel.app';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_');

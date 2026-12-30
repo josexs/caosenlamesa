@@ -1,15 +1,17 @@
-# Dominio público (preparado, sin aplicar)
+# Dominio público
 
-Objetivo: servir Caos en la Mesa en un dominio propio (p. ej. `caosenlamesa.app`) manteniendo `https://questions-web-zeta.vercel.app` funcionando.
+Estado actual (2026-12-30): la URL canónica pública es `https://caosenlamesa.vercel.app` (`VITE_SITE_URL` configurada en Vercel Production). `https://questions-web-zeta.vercel.app` permanece en el proyecto Vercel con redirect permanente (308) a la canónica.
 
-## Punto único de cambio (ya listo)
+Objetivo futuro opcional: servir también en un dominio propio (p. ej. `caosenlamesa.app`) manteniendo los alias `.vercel.app` funcionando.
+
+## Punto único de cambio
 
 - **`VITE_SITE_URL`** (variable de entorno de build/web): define la URL canónica pública **sin barra final**.
   - Se usa en: `apps/web/src/config.ts` (`appConfig.siteUrl`) → enlaces de invitación/compartir/QR/resultado; y en `apps/web/vite.config.ts` → meta OG/Twitter/canonical del HTML (`%SITE_URL%`).
-- Valor actual por defecto: `https://questions-web-zeta.vercel.app`.
+- Valor por defecto en código: `https://caosenlamesa.vercel.app`.
 - Para cambiar de dominio: **solo** actualizar `VITE_SITE_URL` en Vercel (y en `.env` local si se quiere) y redesplegar. No hay que tocar código.
 
-## Pasos cuando Jose decida el dominio (no ejecutados)
+## Pasos para un dominio propio futuro (no ejecutados)
 
 1. **Comprar/poseer el dominio** (ej. `caosenlamesa.app`) en el registrador.
 2. **Vercel (web, proyecto `questions-web`):**
@@ -20,7 +22,7 @@ Objetivo: servir Caos en la Mesa en un dominio propio (p. ej. `caosenlamesa.app`
    - Mantener TTL razonable.
 4. **Redirección / convivencia:**
    - Marcar `caosenlamesa.app` (o el elegido) como dominio primario en Vercel.
-   - Dejar `questions-web-zeta.vercel.app` como dominio activo: Vercel lo seguirá sirviendo; opcionalmente redirigirlo al primario (301) desde Vercel Domains. **No borrar** el dominio vercel.app hasta confirmar.
+   - Dejar `caosenlamesa.vercel.app` y `questions-web-zeta.vercel.app` activos/redirigidos: no borrar alias `.vercel.app` hasta confirmar.
 5. **Actualizar canónica:**
    - En Vercel env vars (Production/Preview según se quiera): `VITE_SITE_URL=https://caosenlamesa.app`.
    - Redesplegar web.
