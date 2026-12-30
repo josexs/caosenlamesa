@@ -870,10 +870,10 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
 .sticky-action { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; margin-top:0; padding:12px 24px calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); pointer-events: none; }
 .sticky-action-inner { max-width: 980px; margin: 0 auto; background: rgba(31,27,43,.96); border:1px solid rgba(255,255,255,.12); border-radius:22px; padding:14px; display:flex; flex-direction:column; gap:12px; box-shadow: 0 -8px 30px rgba(0,0,0,.2); backdrop-filter: blur(8px); pointer-events: auto; }
 .screen.round, .screen.voting { padding-bottom: calc(var(--sticky-action-h, 180px) + 24px + env(safe-area-inset-bottom)); }
-.sticky-summary { min-width:0; flex:1; }
+.sticky-summary { min-width:0; flex:1 1 0; overflow:hidden; }
 .sticky-label { display:block; color:var(--muted); font-size:.72rem; font-weight:800; text-transform:uppercase; letter-spacing:.1em; margin-bottom:4px; }
 .sticky-text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:.98rem; line-height:1.35; white-space:normal; overflow:hidden; overflow-wrap:anywhere; min-height:2.7em; }
-.action-btn { width:100%; min-height:52px; }
+.action-btn { width:100%; min-height:52px; flex:0 0 auto; }
 
 /* VOTING */
 .vote-grid { display:grid; gap:12px; margin:18px 0 8px; }
@@ -981,8 +981,9 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
   .results-bottom { grid-template-columns: 1.2fr .8fr; }
   .lab-grid { grid-template-columns: repeat(3,1fr); }
   .why-grid { grid-template-columns: repeat(3,1fr); }
-  .sticky-action-inner { flex-direction:row; align-items:center; justify-content:space-between; }
-  .action-btn { width:auto; min-width:240px; }
+  .sticky-action-inner { flex-direction:row; align-items:center; justify-content:space-between; gap:16px; }
+  .sticky-summary { min-width:0; flex:1 1 0; }
+  .action-btn { width:auto; min-width:220px; max-width:340px; flex:0 0 auto; }
   .modal-actions { flex-direction:row; justify-content:flex-end; }
   .modal { align-self:center; }
   .modal-backdrop { align-items:center; }

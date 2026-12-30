@@ -60,7 +60,8 @@ test('E2E-ROUTING+DEMO · rutas limpias, compat hash y puntuación demo', async 
   }
   // ganador suma +3; resto base.
   for (const row of seen) {
-    const expected = BASE[row.name] + (row.name === winnerName ? 3 : 0);
+    const base = BASE[row.name] ?? 0;
+    const expected = base + (row.name === winnerName ? 3 : 0);
     expect(row.score, `score ${row.name}`).toBe(expected);
   }
   // orden desc por score, empate por nombre.
