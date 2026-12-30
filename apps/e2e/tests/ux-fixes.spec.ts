@@ -45,7 +45,7 @@ test('E2E-UX1 · portada: sin Content Studio, con legales y modos funcionales', 
 
   await page.getByRole('button', { name: 'Contacto', exact: true }).click();
   const contact = page.getByRole('dialog', { name: 'Contacto' });
-  await expect(contact).toContainText('github.com/josexs/questions-app');
+  await expect(contact).toContainText('github.com/josexs/caosenlamesa');
   await contact.getByRole('button', { name: 'Cerrar' }).click();
 
   await page.getByRole('button', { name: '+18', exact: true }).click();

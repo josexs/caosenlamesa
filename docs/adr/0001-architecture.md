@@ -14,7 +14,7 @@
 
 ## Context
 
-`josexs/questions-app` currently contains a legacy local pass-the-phone Ionic/Angular application. The approved product (`docs/PRODUCT_SPEC.md`) requires a different system: a private real-time multiplayer party card game (2–10 players), server-authoritative, with guest access by room code + alias, configurable timers, anonymous voting, reconnection support, and no runtime AI / no Redis / no paid-service dependency for gameplay.
+`josexs/caosenlamesa` (renamed from `questions-app`) currently contains a legacy local pass-the-phone Ionic/Angular application. The approved product (`docs/PRODUCT_SPEC.md`) requires a different system: a private real-time multiplayer party card game (2–10 players), server-authoritative, with guest access by room code + alias, configurable timers, anonymous voting, reconnection support, and no runtime AI / no Redis / no paid-service dependency for gameplay.
 
 The technical audit (`docs/TECHNICAL_AUDIT.md`) concluded the legacy runtime is not a suitable base for this product and recommended a clean TypeScript monorepo with a Node authoritative server and a mobile-first web client.
 

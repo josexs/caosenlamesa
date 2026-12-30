@@ -2,7 +2,7 @@
 
 # Historical Technical Audit & Architecture Proposal — Party Card Game
 
-**Repository:** `josexs/questions-app`  
+**Repository:** `josexs/caosenlamesa`  
 **Branch audited:** `feat/party-card-game` (`6b4c0a4`, up to date with `origin/feat/party-card-game`)  
 **Audit date:** 2026-12-11  
 **Audit type:** Read-only (no application code, dependencies, CI, or config changed)  
@@ -31,7 +31,7 @@ The existing codebase has reusable visual/content assets (fonts, icons, some SVG
 | `pwd` | `/Users/josexs/apps/questions-app` |
 | `git status` | `On branch feat/party-card-game`, up to date with `origin/feat/party-card-game`, nothing to commit, working tree clean |
 | `git branch --show-current` | `feat/party-card-game` |
-| `git remote -v` | origin `https://github.com/josexs/questions-app.git` (fetch/push) |
+| `git remote -v` | origin `https://github.com/josexs/caosenlamesa.git` (fetch/push) |
 | `git log --oneline -5` | `6b4c0a4 docs: add documentation authoring guidance`; `e4bbd03 docs: add approved Party Card Game MVP specification`; `63ac6c5 docs: add repository agent guidance`; `dc9fc9f fix: Correcciones`; `51982e6 fix: Correccion codesmells` |
 | `find src -name "*.spec.ts"` | 1 file: `src/app/modules/home/page/home.page.spec.ts` |
 | `cat .nvmrc` | `v16` |

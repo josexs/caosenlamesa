@@ -41,7 +41,7 @@ const input: ResultImageInput = {
     { position: 2, alias: 'AnaExtremadamenteLargaNombreQueNoCabe', score: 0, tied: true, you: true },
   ],
   best: { question: '¿Qué harías para librarte de bajar la basura sin que nadie sospeche?', answer: 'Una respuesta larga de ejemplo para probar el ajuste de línea en la imagen', votes: 3 },
-  url: 'https://questions-web-zeta.vercel.app',
+  url: 'https://caosenlamesa.vercel.app',
 };
 
 test('fitText: no recorta si cabe y añade elipsis si desborda', () => {

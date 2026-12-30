@@ -7,7 +7,7 @@ function trimTrailingSlash(url: string): string {
 const env = ((import.meta as unknown as { env?: Record<string, unknown> }).env) ?? {};
 const isProd = (import.meta as unknown as { env?: { PROD?: boolean } }).env?.PROD === true;
 
-const defaultSiteUrl = 'https://questions-web-zeta.vercel.app';
+const defaultSiteUrl = 'https://caosenlamesa.vercel.app';
 
 // Producción: sin fallback a localhost. Si la plataforma no inyecta las
 // variables, el build sigue apuntando al servidor de Render (HTTPS/WSS reales),

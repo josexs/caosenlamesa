@@ -23,7 +23,7 @@ también por CLI. Aquí el objetivo es auto-deploy en push a `main`.
 
 Configurar en el dashboard del proyecto Vercel (Git integration):
 
-- **Repositorio:** `josexs/questions-app`
+- **Repositorio:** `josexs/caosenlamesa`
 - **Production Branch:** `main`
 - **Root Directory:** raíz del repo (el `vercel.json` actual vive en raíz).
 - **Framework Preset:** Vite
