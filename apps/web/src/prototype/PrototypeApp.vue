@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import BrandLogo from '../components/BrandLogo.vue';
+import BrandMark from '../components/BrandMark.vue';
 import { DEMO_ROUNDS, MODE_INFO, PLAYERS, pickDemoRound, type DemoRound, type GameMode, type Screen } from './mock';
 import { navigate } from '../router';
 
@@ -204,13 +204,13 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
     <div class="bg-noise"></div>
     <header class="topbar">
       <button class="brand" @click="isDemo ? exitDemo() : go('home')" aria-label="Ir al inicio">
-        <BrandLogo />
+        <BrandMark />
       </button>
       <nav v-if="!isDemo" class="topnav">
         <button class="navpill" :class="{active: screen==='design-lab'}" @click="go('design-lab')">Lab</button>
         <button class="navpill" :class="{active: screen!=='design-lab'}" @click="go('home')">Prototipo</button>
       </nav>
-      <span v-else class="navpill subtle-pill">Demo en solitario</span>
+      <span v-else class="navpill demo-pill">Demo en solitario</span>
     </header>
 
     <!-- ADULT GATE (prototype simulation) -->
@@ -688,12 +688,13 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
   padding-bottom: env(safe-area-inset-bottom);
 }
 .bg-noise { position: fixed; inset: 0; background-image: radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 18px 18px; pointer-events: none; opacity: .5; }
-.topbar { position: sticky; top: 0; z-index: 30; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 16px; padding-top: calc(12px + env(safe-area-inset-top)); background: rgba(18,16,24,0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.brand { display:flex; align-items:center; gap:10px; background:none; border:0; color:inherit; padding:0; cursor:pointer; min-height:44px; }
-.topnav { display:flex; gap:8px; }
+.topbar { position: sticky; top: 0; z-index: 30; display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:56px; padding:10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); background: rgba(22,19,31,0.96); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.14); box-sizing:border-box; }
+.brand { display:flex; align-items:center; gap:10px; background:none; border:0; color:inherit; padding:0; cursor:pointer; min-height:44px; min-width:0; }
+.topnav { display:flex; gap:8px; min-width:0; }
 .navpill { background:transparent; color:var(--muted); border:1px solid var(--line); padding:10px 14px; border-radius:999px; font-weight:700; font-size:.85rem; cursor:pointer; min-height:44px; white-space:nowrap; }
 .navpill.active, .navpill:hover { color:var(--ink); border-color:rgba(255,255,255,.28); background:rgba(255,255,255,.05); }
 .navpill.subtle-pill { font-size:.8rem; }
+.navpill.demo-pill { font-size:.8rem; color:#f6f2e8; border-color:rgba(255,210,31,.35); background:rgba(255,210,31,.1); }
 
 .screen { position:relative; z-index:1; padding:20px 16px 40px; max-width:1180px; margin:0 auto; width:100%; }
 .eyebrow { color: var(--acid); font-weight:700; text-transform:uppercase; letter-spacing:.14em; font-size:.74rem; margin:0 0 10px; }
@@ -964,6 +965,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
 
 /* RESPONSIVE */
 @media (min-width: 760px) {
+  .topbar { min-height:64px; padding-left:28px; padding-right:28px; }
   .screen { padding:32px 28px 56px; }
   .hero { grid-template-columns: 1.1fr .9fr; min-height:68vh; align-items:center; }
   .hero-cards { display:block; }
