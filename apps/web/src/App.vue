@@ -24,6 +24,7 @@ import {
 } from './connection';
 import StudioAdmin from './admin/StudioAdmin.vue';
 import BrandLogo from './components/BrandLogo.vue';
+import BrandMark from './components/BrandMark.vue';
 import {
   JOIN_TIMEOUT_MESSAGE,
   JOIN_TIMEOUT_MS,
@@ -1762,14 +1763,14 @@ function resetRatingFeedback(questionCardId: string | null) {
 <template>
   <div class="app" :data-mode="room?.config.mode ?? createMode" :class="{ 'admin-zoom-locked': view === 'admin' }">
     <div class="bg-noise"></div>
-    <header class="topbar" :class="{ 'topbar-admin': view === 'admin', 'topbar-home': view === 'home' }">
+    <header class="topbar" :class="{ 'topbar-admin': view === 'admin' }">
       <div class="topbar-inner">
-        <button class="brand" @click="leave.request" aria-label="Ir al inicio">
-          <BrandLogo />
+        <button class="brand brand-home-link" @click="leave.request" aria-label="Ir al inicio">
+          <BrandMark />
         </button>
         <div class="top-status">
           <span v-if="room" class="code-chip" :title="room.code">{{ room.code }}</span>
-          <span v-if="me && room" class="me-chip">{{ me.alias }}</span>
+          <span v-if="me && room" class="me-chip" :title="me.alias">{{ me.alias }}</span>
         </div>
       </div>
     </header>
@@ -2454,7 +2455,7 @@ function resetRatingFeedback(questionCardId: string | null) {
 
     <div v-if="legalDoc" class="modal-backdrop">
       <div class="modal legal-modal" role="dialog" aria-modal="true" aria-labelledby="legal-title">
-        <p class="eyebrow">Caos en la Mesa</p>
+        <p class="eyebrow legal-brand"><span class="legal-brand-caos">CAOS</span> <span class="legal-brand-rest">EN LA MESA</span></p>
         <h2 id="legal-title" class="modal-title">{{ legalTitle }}</h2>
         <div class="legal-body">
           <template v-if="legalDoc === 'privacy'">
@@ -2514,14 +2515,14 @@ function resetRatingFeedback(questionCardId: string | null) {
    el scroll (vertical y horizontal de los paneles) sigue permitido. */
 .app.admin-zoom-locked { touch-action: pan-x pan-y; }
 .bg-noise { position: fixed; inset: 0; background-image: radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 18px 18px; pointer-events: none; opacity: .5; }
-.topbar { position: sticky; top: 0; z-index: 30; background: rgba(18,16,24,0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.topbar-home { display: none; }
-.topbar-inner { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; max-width: 1240px; margin: 0 auto; padding: 12px 16px; padding-top: calc(12px + env(safe-area-inset-top)); }
+.topbar { position: sticky; top: 0; z-index: 30; background: rgba(22,19,31,0.96); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.14); }
+.topbar-inner { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; max-width: 1240px; margin: 0 auto; min-height: 56px; padding: 10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); box-sizing: border-box; }
 .topbar-admin .topbar-inner { max-width: none; }
-.brand { display: flex; align-items: center; gap: 10px; background: none; border: 0; color: inherit; padding: 0; cursor: pointer; min-height: 44px; }
-.top-status { display: flex; gap: 8px; align-items: center; }
-.code-chip { background: rgba(255,210,31,.12); color: var(--acid); border: 1px solid rgba(255,210,31,.35); padding: 8px 12px; border-radius: 999px; font-weight: 800; font-size: .8rem; letter-spacing: .06em; }
-.me-chip { color: var(--muted); font-weight: 700; font-size: .85rem; }
+.brand { display: flex; align-items: center; gap: 10px; background: none; border: 0; color: inherit; padding: 0; cursor: pointer; min-height: 44px; min-width: 0; }
+.brand-home-link { text-decoration: none; }
+.top-status { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 0 1 auto; }
+.code-chip { background: rgba(255,210,31,.12); color: var(--acid); border: 1px solid rgba(255,210,31,.35); padding: 8px 12px; border-radius: 999px; font-weight: 800; font-size: .8rem; letter-spacing: .06em; white-space: nowrap; flex: 0 0 auto; }
+.me-chip { color: var(--muted); font-weight: 700; font-size: .85rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
 .rate-panel { margin-bottom: 12px; }
 .rate-q { margin: 0 0 8px; font-weight: 800; }
 .rate-row { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -2862,12 +2863,16 @@ function resetRatingFeedback(questionCardId: string | null) {
 .footer-link { background: none; border: 0; color: inherit; font: inherit; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .footer-link:hover, .footer-link:focus-visible { color: var(--ink); }
 .legal-modal { max-height: min(82vh, 720px); overflow: auto; }
+.legal-brand { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; letter-spacing: .02em; font-size: .78rem; display: flex; gap: 6px; align-items: baseline; }
+.legal-brand-caos { color: #f6f2e8; }
+.legal-brand-rest { color: #ffd21f; }
 .legal-body { display: grid; gap: 10px; line-height: 1.5; }
 .legal-body p { margin: 0; }
 .legal-link { color: var(--acid); overflow-wrap: anywhere; }
 @media (min-width: 760px) {
   .screen { padding: 32px 28px 56px; }
-  .topbar-inner { padding-left: 28px; padding-right: 28px; }
+  .topbar-inner { padding-left: 28px; padding-right: 28px; min-height: 64px; }
+  .me-chip { max-width: 240px; }
   .screen.home { padding-top: 36px; }
   .banner { width: calc(100% - 56px); }
   .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(28px, 4vw, 52px); padding: 10px 0 0; align-items: center; }
@@ -2880,7 +2885,6 @@ function resetRatingFeedback(questionCardId: string | null) {
   .join-card .field span { font-size: .92rem; }
   .small-check { font-size: .86rem; }
   .hero-cards { min-height: 480px; margin-top: 0; }
-  .topbar-home { display: none; }
   .hero-cards .hero-logo { display: block; position: absolute; left: 50%; z-index: 1; height: clamp(180px, 22vw, 320px); max-width: 380px; top: 50%; transform: translate(-50%, -50%); border-radius: 26px; filter: drop-shadow(0 22px 44px rgba(251,43,129,.3)); }
   .float-card { border-radius: 22px; padding: 20px 22px; }
   .question-float { width: min(52%, 300px); left: 0; top: 0; }
