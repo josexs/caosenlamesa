@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BrandLogo from '../components/BrandLogo.vue';
 import { DEMO_ROUNDS, MODE_INFO, PLAYERS, pickDemoRound, type DemoRound, type GameMode, type Screen } from './mock';
 
@@ -28,6 +28,89 @@ const adultJoinAccepted = ref(false);
 const showAdultGate = ref(false);
 const pendingAction = ref<null | 'create' | 'join'>(null);
 const demoRound = ref<DemoRound>(pickDemoRound());
+
+const hasStickyAction = computed(() => screen.value === 'round' || screen.value === 'voting');
+const stickyBar = ref<HTMLElement | null>(null);
+const stickyBarHeight = ref(180);
+
+const answerRemaining = ref(answerSec.value);
+const voteRemaining = ref(voteSec.value);
+let countdownId: ReturnType<typeof setInterval> | null = null;
+
+function stopCountdown() {
+  if (countdownId !== null) {
+    clearInterval(countdownId);
+    countdownId = null;
+  }
+}
+
+function startAnswerCountdown() {
+  stopCountdown();
+  answerRemaining.value = answerSec.value;
+  countdownId = setInterval(() => {
+    if (answerRemaining.value > 0) answerRemaining.value -= 1;
+    else stopCountdown();
+  }, 1000);
+}
+
+function startVoteCountdown() {
+  stopCountdown();
+  voteRemaining.value = voteSec.value;
+  countdownId = setInterval(() => {
+    if (voteRemaining.value > 0) voteRemaining.value -= 1;
+    else stopCountdown();
+  }, 1000);
+}
+
+let stickyBarObserver: ResizeObserver | null = null;
+let stickyBarResizeRaf = 0;
+
+function updateStickyBarHeight() {
+  const el = stickyBar.value;
+  if (!el) return;
+  const h = Math.ceil(el.getBoundingClientRect().height);
+  if (h > 0) stickyBarHeight.value = h;
+}
+
+function scheduleStickyBarHeight() {
+  if (stickyBarResizeRaf) cancelAnimationFrame(stickyBarResizeRaf);
+  stickyBarResizeRaf = requestAnimationFrame(() => {
+    stickyBarResizeRaf = 0;
+    updateStickyBarHeight();
+  });
+}
+
+watch(stickyBar, (el) => {
+  if (stickyBarObserver) {
+    stickyBarObserver.disconnect();
+    stickyBarObserver = null;
+  }
+  if (el && typeof ResizeObserver !== 'undefined') {
+    stickyBarObserver = new ResizeObserver(() => scheduleStickyBarHeight());
+    stickyBarObserver.observe(el);
+    scheduleStickyBarHeight();
+  }
+});
+
+watch([screen, submitted, votedId, voteConfirmed, selectedCard, freeText], async () => {
+  if (!hasStickyAction.value) return;
+  await nextTick();
+  updateStickyBarHeight();
+});
+
+onMounted(() => {
+  if (screen.value === 'round' && !submitted.value) startAnswerCountdown();
+  if (screen.value === 'voting' && !voteConfirmed.value) startVoteCountdown();
+  void nextTick().then(() => updateStickyBarHeight());
+  window.addEventListener('resize', scheduleStickyBarHeight, { passive: true });
+});
+
+onBeforeUnmount(() => {
+  stopCountdown();
+  window.removeEventListener('resize', scheduleStickyBarHeight);
+  if (stickyBarResizeRaf) cancelAnimationFrame(stickyBarResizeRaf);
+  stickyBarObserver?.disconnect();
+});
 
 const activeQuestion = computed(() => demoRound.value.question);
 const activeHand = computed(() => demoRound.value.hand);
@@ -96,15 +179,15 @@ function joinRoom() {
   doJoin();
 }
 function doJoin() { alias.value = joinAlias.value.trim() || alias.value; go('lobby'); }
-function startMatch() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; go('round'); }
-function sendAnswer() { if (selectedCard.value || (activeQuestion.value.format !== 'cards' && freeText.value.trim())) { submitted.value = true; } }
-function goVote() { votedId.value = null; voteConfirmed.value = false; go('voting'); }
-function confirmVote() { if (votedId.value) { voteConfirmed.value = true; showCelebration.value = true; go('results'); } }
-function nextRound() { roundNum.value += 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; go('round'); }
+function startMatch() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; go('round'); startAnswerCountdown(); }
+function sendAnswer() { if (selectedCard.value || (activeQuestion.value.format !== 'cards' && freeText.value.trim())) { submitted.value = true; stopCountdown(); } }
+function goVote() { votedId.value = null; voteConfirmed.value = false; go('voting'); startVoteCountdown(); }
+function confirmVote() { if (votedId.value) { voteConfirmed.value = true; showCelebration.value = true; stopCountdown(); go('results'); } }
+function nextRound() { roundNum.value += 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; go('round'); startAnswerCountdown(); }
 /** Demo en solitario: salir a la app real (sin sala creada). */
-function exitDemo() { window.location.assign(window.location.pathname); }
+function exitDemo() { stopCountdown(); window.location.assign(window.location.pathname); }
 /** Demo en solitario: repetir la misma ronda desde cero. */
-function restartDemo() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; demoRound.value = pickDemoRound(demoRound.value.id); go('round'); }
+function restartDemo() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; demoRound.value = pickDemoRound(demoRound.value.id); go('round'); startAnswerCountdown(); }
 async function copyCode() {
   const clipboard = navigator.clipboard;
   if (!clipboard) return;
@@ -394,7 +477,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
     </main>
 
     <!-- ROUND / RESPOND -->
-    <main v-else-if="screen==='round'" class="screen round">
+    <main v-else-if="screen==='round'" class="screen round" :style="{ '--sticky-action-h': `${stickyBarHeight}px` }">
       <div class="phase-top compact-top">
         <button class="back compact" @click="isDemo ? exitDemo() : go('lobby')">{{ isDemo ? '← Salir' : '← Lobby' }}</button>
         <div class="phase-meta">
@@ -403,7 +486,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
         </div>
         <div class="timer" :class="{urgent: !submitted}">
           <span class="timer-label">{{ submitted ? 'ESTADO' : 'RESPONDE' }}</span>
-          <strong>{{ submitted ? '✅' : formatTime(answerSec) }}</strong>
+          <strong>{{ submitted ? '✅' : formatTime(answerRemaining) }}</strong>
         </div>
       </div>
 
@@ -412,7 +495,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
           <span class="card-label">PREGUNTA</span>
           <p class="question-text">{{ activeQuestion?.text }}</p>
           <div class="question-foot">
-            <span>{{ activeQuestion?.format === 'hybrid' ? 'Carta o texto libre' : activeQuestion?.format === 'free_text' ? 'Respuesta libre' : 'Elige una carta' }}</span>
+            <span>{{ submitted ? 'Respuesta enviada' : (activeQuestion?.format === 'hybrid' ? 'Carta o texto libre' : activeQuestion?.format === 'free_text' ? 'Respuesta libre' : 'Elige una carta') }}</span>
             <span class="answers-count">{{ submittedCount }}/{{ connectedCount }} listas</span>
           </div>
         </div>
@@ -425,7 +508,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
             <p v-if="!submitted">Desliza y toca una carta. La mala idea correcta está ahí.</p>
             <p v-else class="sent-msg">Respuesta enviada. Ahora finge tranquilidad.</p>
           </div>
-          <span class="swipe-hint" aria-hidden="true">desliza →</span>
+          <span v-if="!submitted" class="swipe-hint" aria-hidden="true">desliza →</span>
         </div>
 
         <div class="hand" :class="{submitted}">
@@ -450,11 +533,11 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
         </div>
       </section>
 
-      <div class="sticky-action">
+      <div ref="stickyBar" class="sticky-action" aria-label="Acciones de ronda">
         <div class="sticky-action-inner">
           <div class="sticky-summary">
             <span class="sticky-label">{{ submitted ? 'Enviada' : 'Tu elección' }}</span>
-            <strong class="sticky-text">{{ selectedCardText || (freeText.trim() ? 'Texto libre listo' : 'Toca una carta para elegirla') }}</strong>
+            <strong class="sticky-text" :title="selectedCardText || (freeText.trim() ? 'Texto libre listo' : 'Toca una carta para elegirla')">{{ selectedCardText || (freeText.trim() ? 'Texto libre listo' : 'Toca una carta para elegirla') }}</strong>
           </div>
           <button v-if="!submitted" class="cta big action-btn" @click="sendAnswer" :disabled="!selectedCard && !freeText.trim()">Enviar respuesta</button>
           <button v-else class="cta big action-btn" @click="goVote">Ver votación →</button>
@@ -463,7 +546,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
     </main>
 
     <!-- VOTING -->
-    <main v-else-if="screen==='voting'" class="screen voting">
+    <main v-else-if="screen==='voting'" class="screen voting" :style="{ '--sticky-action-h': `${stickyBarHeight}px` }">
       <div class="phase-top compact-top">
         <button class="back compact" @click="go('round')">← Ronda</button>
         <div class="phase-meta">
@@ -472,7 +555,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
         </div>
         <div class="timer urgent">
           <span class="timer-label">VOTA</span>
-          <strong>{{ formatTime(voteSec) }}</strong>
+          <strong>{{ formatTime(voteRemaining) }}</strong>
         </div>
       </div>
 
@@ -495,7 +578,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
         </button>
       </div>
 
-      <div class="sticky-action">
+      <div ref="stickyBar" class="sticky-action" aria-label="Acciones de votación">
         <div class="sticky-action-inner">
           <div class="sticky-summary">
             <div class="vote-progress-inline">
@@ -504,7 +587,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
               </div>
               <span class="sticky-label"><strong>{{ Math.min(votedCount, totalVoters) }}/{{ totalVoters }}</strong> han votado</span>
             </div>
-            <strong class="sticky-text">{{ votedId ? 'Voto listo para confirmar' : 'Elige una respuesta' }}</strong>
+            <strong class="sticky-text" :title="votedId ? 'Voto listo para confirmar' : 'Elige una respuesta'">{{ votedId ? 'Voto listo para confirmar' : 'Elige una respuesta' }}</strong>
           </div>
           <button class="cta big action-btn" @click="confirmVote" :disabled="!votedId">{{ votedId ? 'Confirmar voto' : 'Elige una respuesta' }}</button>
         </div>
@@ -578,7 +661,7 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
       </div>
     </main>
 
-    <footer class="footer">
+    <footer v-if="!hasStickyAction" class="footer">
       <span>{{ isDemo ? 'Caos en la Mesa · demo en solitario (datos ficticios)' : 'Caos en la Mesa · prototipo visual (datos ficticios)' }}</span>
       <button v-if="isDemo" class="navpill subtle-pill" @click="exitDemo">Crear partida real</button>
       <button v-else class="navpill subtle-pill" @click="go('design-lab')">Ver exploración visual</button>
@@ -789,11 +872,11 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
 /* Sticky action bar */
 .sticky-action { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; margin-top:0; padding:12px 24px calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); pointer-events: none; }
 .sticky-action-inner { max-width: 980px; margin: 0 auto; background: rgba(31,27,43,.96); border:1px solid rgba(255,255,255,.12); border-radius:22px; padding:14px; display:flex; flex-direction:column; gap:12px; box-shadow: 0 -8px 30px rgba(0,0,0,.2); backdrop-filter: blur(8px); pointer-events: auto; }
-.screen.round, .screen.voting { padding-bottom: 200px; }
-.sticky-summary { min-width:0; }
+.screen.round, .screen.voting { padding-bottom: calc(var(--sticky-action-h, 180px) + 24px + env(safe-area-inset-bottom)); }
+.sticky-summary { min-width:0; flex:1; }
 .sticky-label { display:block; color:var(--muted); font-size:.72rem; font-weight:800; text-transform:uppercase; letter-spacing:.1em; margin-bottom:4px; }
-.sticky-text { display:block; font-size:.98rem; line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.action-btn { width:100%; }
+.sticky-text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:.98rem; line-height:1.35; white-space:normal; overflow:hidden; overflow-wrap:anywhere; min-height:2.7em; }
+.action-btn { width:100%; min-height:52px; }
 
 /* VOTING */
 .vote-grid { display:grid; gap:12px; margin:18px 0 8px; }
@@ -915,6 +998,11 @@ function formatTime(sec: number) { const m = Math.floor(sec/60); const s = sec%6
   .winner-card { padding:22px 16px; }
   .player-row { flex-wrap:wrap; }
   .player-tags { width:100%; justify-content:flex-start; padding-left:58px; margin-top:-4px; }
+  .phase-top.compact-top { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .phase-top.compact-top .back { order:1; }
+  .phase-top.compact-top .timer { order:2; margin-left:auto; }
+  .phase-top.compact-top .phase-meta { order:3; width:100%; }
+  .sticky-action { padding-left:16px; padding-right:16px; }
 }
 @media (max-width: 360px) {
   .hand { grid-auto-columns: 86%; }
