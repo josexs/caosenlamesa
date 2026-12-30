@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BrandLogo from '../components/BrandLogo.vue';
 import { DEMO_ROUNDS, MODE_INFO, PLAYERS, pickDemoRound, type DemoRound, type GameMode, type Screen } from './mock';
+import { navigate } from '../router';
 
 const props = defineProps<{ demo?: boolean }>();
 
@@ -139,14 +140,10 @@ const demoResult = computed(() => {
   return { ...activeResult.value, winnerIsYou: false };
 });
 const leaderboard = computed(() => {
-  const picked = activeVotingAnswers.value.find((a) => a.id === votedId.value);
-  const winnerIsYou = !!picked?.isMine;
+  const winnerName = demoResult.value.winnerName;
+  const points = demoResult.value.points ?? 0;
   return [...PLAYERS].map((p) => {
-    let bonus = 0;
-    if (showCelebration.value) {
-      if (winnerIsYou && p.id === 'p1') bonus = 3;
-      else if (!winnerIsYou && p.id === 'p2') bonus = 3;
-    }
+    const bonus = showCelebration.value && p.name === winnerName ? points : 0;
     return { ...p, score: p.score + bonus };
   }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 });
@@ -185,7 +182,7 @@ function goVote() { votedId.value = null; voteConfirmed.value = false; go('votin
 function confirmVote() { if (votedId.value) { voteConfirmed.value = true; showCelebration.value = true; stopCountdown(); go('results'); } }
 function nextRound() { roundNum.value += 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; go('round'); startAnswerCountdown(); }
 /** Demo en solitario: salir a la app real (sin sala creada). */
-function exitDemo() { stopCountdown(); window.location.assign(window.location.pathname); }
+function exitDemo() { stopCountdown(); navigate('/'); }
 /** Demo en solitario: repetir la misma ronda desde cero. */
 function restartDemo() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; demoRound.value = pickDemoRound(demoRound.value.id); go('round'); startAnswerCountdown(); }
 async function copyCode() {

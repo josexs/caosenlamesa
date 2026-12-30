@@ -229,7 +229,8 @@ test('E2E-LOBBY-02 · foco visible y acciones de compartir/copiar conservadas', 
   const invite = ana.page.getByTestId('invite-link');
   await expect(invite).toBeVisible();
   const inviteUrl = ((await invite.textContent()) ?? '').trim();
-  expect(inviteUrl).toContain(`#/join/${code}`);
+  expect(inviteUrl).toContain(`/join/${code}`);
+  expect(inviteUrl).not.toContain('#/join/');
 
   const whatsapp = ana.page.getByRole('link', { name: 'WhatsApp' });
   const expectedText = `🃏 Mesa montada en Caos en la Mesa (Familiar). Código: ${code}. Entra sin registro: ${inviteUrl}`;
@@ -322,7 +323,8 @@ test('E2E-LOBBY-03 · móvil 390x844: una columna, QR centrado y sin overflow', 
     Math.abs(shareSecondary!.w - shareCopy!.w),
     'dos columnas',
   ).toBeLessThanOrEqual(2);
-  expect(m.inviteUrlText).toContain(`#/join/${code}`);
+  expect(m.inviteUrlText).toContain(`/join/${code}`);
+  expect(m.inviteUrlText).not.toContain('#/join/');
   expect(m.inviteUrl.right).toBeLessThanOrEqual(390);
 
   const start = ana.page.getByRole('button', {

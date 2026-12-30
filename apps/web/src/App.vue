@@ -42,7 +42,7 @@ import {
   isStaleTransportError,
   inviteCodeBeforeLeavingAdmin,
   markRestoreSent,
-  parseInviteCodeHash,
+  parseInviteCode,
   restoreDeadlineMs,
   retryRestoreAction,
   ROOM_EXPIRED_NOTICE,
@@ -62,6 +62,7 @@ import { LivenessWatchdog } from './liveness';
 import { changedFields, draftFromConfig } from './lobby-config';
 import { errorText } from './errors';
 import { navigationKey } from './navigation';
+import { isAdminPath, navigate, parseJoinCodeFromPath, resolveRoute } from './router';
 import { createOnceResources } from './once-resources';
 import { activeEligibleIds, activeVoteProgress, canConfirmVote, pendingVoters, selfVoteAllowed, voteCountsVisible, voteMark, votesLabel } from './voting';
 import { answerSubmissionMessage, createSubmissionTimers, idleSubmissions, resetSubmissions, submissionDisconnected, submissionExpired, submissionError, submissionRequestId, submissionSent, submissionStateReceived, voteSubmissionMessage, type SubmissionOutcome, type SubmissionState } from './action-state';
@@ -138,17 +139,24 @@ const legalTitle = computed(() => ({
   adult: 'Modo +18',
 } as const)[legalDoc.value ?? 'privacy']);
 
+function replacePath(path: string): void {
+  if (window.location.pathname !== path || window.location.hash) {
+    window.history.replaceState(null, '', path);
+  }
+}
+
 function goHome() {
   const fromAdmin = view.value === 'admin';
   error.value = null;
   dropPendingCreate();
   view.value = 'home';
-  // En administración no hay listener hashchange: si el hash es una invitación
-  // (#/join/CODE) hay que aplicarla antes de reescribirlo, o se perdería.
-  applyInviteCode(inviteCodeBeforeLeavingAdmin(fromAdmin, window.location.hash));
-  window.location.hash = '#/';
+  // En administración no hay listener de ubicación activo: si la ruta es una
+  // invitación (/join/CODE o #/join/CODE legacy) hay que aplicarla antes de
+  // reescribirla, o se perdería.
+  applyInviteCode(inviteCodeBeforeLeavingAdmin(fromAdmin, { pathname: window.location.pathname, hash: window.location.hash }));
+  replacePath('/');
   // Volver del Studio reanuda el juego: si el socket nunca llegó a abrirse
-  // (entrada directa en #/admin) o se cayó mientras tanto, se reconecta aquí
+  // (entrada directa en /admin) o se cayó mientras tanto, se reconecta aquí
   // sin exigir una recarga. En el resto de vistas el arranque ya está hecho.
   if (fromAdmin) void resumeGameSession();
 }
@@ -161,13 +169,9 @@ function goCreateMode(mode: 'familiar' | 'adult' | 'chaos') {
   createMode.value = mode;
   goCreate();
 }
-/**
- * Demo en solitario: entrada `#/demo` del arranque (mock local, sin sala).
- * Se recarga porque el entry se decide al montar la app.
- */
+/** Demo en solitario: ruta limpia /demo (SPA, sin recarga). */
 function goDemo() {
-  window.location.hash = '#/demo';
-  window.location.reload();
+  navigate('/demo');
 }
 const loading = ref(false);
 const actionLoading = ref(false);
@@ -564,12 +568,12 @@ function applyInviteCode(code: string | null): boolean {
   joinFromInvite.value = true;
   inviteRoomMode.value = null;
   void fetchInviteRoomMode(code);
-  if (window.location.hash !== '#/') window.location.hash = '#/';
+  replacePath('/');
   flashNotice(`Código ${code} detectado. Escribe tu alias y únete a la partida.`);
   return true;
 }
-function applyInviteHash(): boolean {
-  return applyInviteCode(parseInviteCodeHash(window.location.hash));
+function applyInviteLocation(): boolean {
+  return applyInviteCode(parseJoinCodeFromPath(window.location.pathname) ?? parseInviteCode(window.location.hash));
 }
 
 const isHost = computed(() => !!room.value && !!me.value && room.value.hostPlayerId === me.value.playerId);
@@ -1257,13 +1261,13 @@ function startRestoreFromSaved(): boolean {
 
 async function resumeGameSession() {
   // Idempotente: seguro en cada regreso del Content Studio y en la entrada normal.
-  applyInviteHash();
+  applyInviteLocation();
   gameResources.ensureClock(() => {
     now.value = Date.now();
     // Un salto del reloj de pared invalida las muestras: pedir una nueva.
     if (clockSync.checkClock(now.value, performance.now())) clockSync.ping();
   });
-  gameResources.ensureHashListener(applyInviteHash);
+  gameResources.ensureLocationListener(applyInviteLocation);
   const action = decideGameResume({
     view: view.value,
     socketConnected: socket.connected,
@@ -1291,19 +1295,25 @@ onMounted(async () => {
   // carga en portada, demo o enlace de invitación sin bloquear navegación.
   void warmBackendOnce();
   clockPingTimer = window.setInterval(() => clockSync.ping(), 25_000);
-  // Aceptar también la ruta /admin (además del hash #/admin): los
-  // despliegues estáticos y el dev server sirven index.html aquí.
-  let currentPath = window.location.pathname;
-  while (currentPath.length > 1 && currentPath.endsWith('/')) currentPath = currentPath.slice(0, -1);
-  if (currentPath.endsWith('/admin')) {
-    window.location.hash = '#/admin';
-  }
-  if (window.location.hash === '#/admin') {
+
+  const route = resolveRoute(window.location.pathname);
+
+  if (route.name === 'admin') {
     // El Studio es HTTP-only: se mantiene sin abrir WebSocket. Al volver,
     // goHome() reanuda el juego con resumeGameSession().
     view.value = 'admin';
     return;
   }
+
+  if (route.name === 'join') {
+    applyInviteCode(route.code);
+  } else if (route.name === 'unknown') {
+    // Ruta desconocida: comportamiento claro (sin portada silenciosa).
+    view.value = 'home';
+    error.value = `Ruta no encontrada: ${route.path}`;
+    replacePath('/');
+  }
+
   await resumeGameSession();
 });
 onUnmounted(() => {

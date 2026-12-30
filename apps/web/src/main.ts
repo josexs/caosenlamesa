@@ -1,38 +1,11 @@
-import { createApp } from 'vue';
+import { createApp, type App as VueApp } from 'vue';
 import './style.css';
+import { isAdminPath, isDemoPath, isPrototypePath, migrateLegacyHash, normalizePathname, parseJoinCodeFromPath } from './router';
 
-/**
- * Dual entry:
- *  - `/` (default)      -> real application (rooms / lobby / WebSocket)
- *  - `/prototype`       -> standalone visual prototype (mock data only)
- *
- * Both entries share one index.html so Vite needs no extra configuration.
- * The prototype is loaded lazily, so the real application bundle never
- * contains the prototype and vice versa.
- */
-const PROTOTYPE_PATHS = new Set(['/prototype', '/prototype.html']);
-const DEMO_PATHS = new Set(['/demo', '/demo.html']);
+type AppKind = 'prototype-demo' | 'prototype-lab' | 'real';
 
-function currentPath(): string {
-  const path = window.location.pathname;
-  let normalized = path;
-  while (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
-  return normalized || '/';
-}
-
-function isPrototypeEntry(): boolean {
-  if (PROTOTYPE_PATHS.has(currentPath())) return true;
-  return window.location.hash.startsWith('#/prototype');
-}
-
-/**
- * Demo en solitario: una ronda con datos ficticios, sin crear sala real.
- * Es el mismo prototipo visual aislado, arrancado directamente en la ronda.
- */
-function isDemoEntry(): boolean {
-  if (DEMO_PATHS.has(currentPath())) return true;
-  return window.location.hash.startsWith('#/demo');
-}
+let mounted: VueApp | null = null;
+let mountedKind: AppKind | null = null;
 
 function loadPrototypeFonts(): void {
   const preconnectGoogle = 'https://fonts.googleapis.com';
@@ -54,23 +27,66 @@ function loadPrototypeFonts(): void {
   document.head.append(pre1, pre2, css);
 }
 
-async function boot(): Promise<void> {
-  const demo = isDemoEntry();
-  if (demo || isPrototypeEntry()) {
+function kindForPath(pathname: string): AppKind {
+  if (isDemoPath(pathname)) return 'prototype-demo';
+  if (isPrototypePath(pathname)) return 'prototype-lab';
+  return 'real';
+}
+
+async function mountKind(kind: AppKind): Promise<void> {
+  if (mounted) {
+    mounted.unmount();
+    mounted = null;
+  }
+  mountedKind = kind;
+  const host = document.getElementById('app');
+  if (!host) throw new Error('Missing #app host');
+  host.innerHTML = '';
+
+  if (kind === 'prototype-demo' || kind === 'prototype-lab') {
     document.body.classList.add('prototype-mode');
-    document.title = demo ? 'Caos en la Mesa — demo en solitario' : 'Caos en la Mesa — prototipo visual';
+    document.title = kind === 'prototype-demo' ? 'Caos en la Mesa — demo en solitario' : 'Caos en la Mesa — prototipo visual';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#121018');
     loadPrototypeFonts();
     await import('./prototype/base.css');
     const { default: PrototypeApp } = await import('./prototype/PrototypeApp.vue');
-    createApp(PrototypeApp, demo ? { demo: true } : {}).mount('#app');
+    mounted = createApp(PrototypeApp, kind === 'prototype-demo' ? { demo: true } : {});
+    mounted.mount(host);
     return;
   }
 
+  document.body.classList.remove('prototype-mode');
+  document.title = 'Caos en la Mesa — juego de cartas para amigos';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#121018');
   const { default: App } = await import('./App.vue');
-  createApp(App).mount('#app');
+  mounted = createApp(App);
+  mounted.mount(host);
 }
 
-void boot().catch((error: unknown) => {
-  console.error('No se pudo iniciar la aplicación:', error);
-});
+async function sync(): Promise<void> {
+  const kind = kindForPath(window.location.pathname);
+  if (kind === mountedKind) return;
+  await mountKind(kind);
+}
+
+function boot(): void {
+  migrateLegacyHash();
+  // Rutas desconocidas: mantener URL visible pero mostrar la app real en home.
+  // La app real decide la vista; no redirigimos silenciosamente para no ocultar el error.
+  void sync().catch((error: unknown) => {
+    console.error('No se pudo iniciar la aplicación:', error);
+  });
+  window.addEventListener('popstate', () => {
+    void sync().catch((error: unknown) => {
+      console.error('No se pudo cambiar de ruta:', error);
+    });
+  });
+  window.addEventListener('hashchange', () => {
+    const migrated = migrateLegacyHash();
+    if (migrated) {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  });
+}
+
+boot();

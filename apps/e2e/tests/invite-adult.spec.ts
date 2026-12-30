@@ -25,7 +25,7 @@ test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check'
   const guest = await newPlayer('Guest');
 
   const familiarCode = await createRoomUI(host.page, 'familiar');
-  await guest.page.goto(`/#/join/${familiarCode}`);
+  await guest.page.goto(`/join/${familiarCode}`);
   await guest.page.getByLabel('Tu alias').first().waitFor();
   await guest.page.getByLabel('Tu alias').first().fill('GuestF');
   const joinBtn = guest.page.getByRole('button', { name: 'Unirse a la partida', exact: true });
@@ -36,7 +36,7 @@ test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check'
   const host2 = await newPlayer('Host2');
   const guest2 = await newPlayer('Guest2');
   const chaosCode = await createRoomUI(host2.page, 'chaos');
-  await guest2.page.goto(`/#/join/${chaosCode}`);
+  await guest2.page.goto(`/join/${chaosCode}`);
   await guest2.page.getByLabel('Tu alias').first().waitFor();
   await guest2.page.getByLabel('Tu alias').first().fill('GuestC');
   const joinBtn2 = guest2.page.getByRole('button', { name: 'Unirse a la partida', exact: true });
@@ -47,7 +47,7 @@ test('E2E-UX6 · join por enlace: Familiar y Caos sin check; Adulto exige check'
   const host3 = await newPlayer('Host3');
   const guest3 = await newPlayer('Guest3');
   const adultCode = await createRoomUI(host3.page, 'adult');
-  await guest3.page.goto(`/#/join/${adultCode}`);
+  await guest3.page.goto(`/join/${adultCode}`);
   await guest3.page.getByLabel('Tu alias').first().waitFor();
   await guest3.page.getByLabel('Tu alias').first().fill('GuestA');
   const joinBtn3 = guest3.page.getByRole('button', { name: 'Unirse a la partida', exact: true });
