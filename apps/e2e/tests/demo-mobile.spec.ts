@@ -1,6 +1,6 @@
 import { expect, test } from '../fixtures/players';
 
-test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos', async ({
+test('E2E-DEMO-MOBILE · demo 390x844, 360x800 y 1366x768 sin solape ni etiqueta oculta', async ({
   newPlayer,
 }) => {
   for (const viewport of [
@@ -24,6 +24,14 @@ test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos'
 
     const sticky = page.locator('.sticky-action');
     await expect(sticky).toBeVisible();
+
+    // Etiqueta "Tu elección" visible dentro de la barra (no recortada/oculta).
+    await expect(page.locator('.sticky-label').filter({ hasText: 'Tu elección' })).toBeVisible();
+    const choiceBox = await page.locator('.sticky-summary').boundingBox();
+    expect(choiceBox, `${label}: choice summary`).not.toBeNull();
+    expect(choiceBox!.height, `${label}: choice summary height`).toBeGreaterThan(20);
+    expect(choiceBox!.y).toBeGreaterThanOrEqual(0);
+    expect(choiceBox!.y + choiceBox!.height).toBeLessThanOrEqual(viewport.height + 1);
 
     // El temporizador de respuesta debe descontar (no quedarse congelado).
     const timerBefore = (
@@ -73,10 +81,15 @@ test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos'
     expect(scrollWidth.scroll, `${label}: scrollWidth`).toBeLessThanOrEqual(
       scrollWidth.client + 1,
     );
+
     await send.click();
     await expect(
       page.getByText('Respuesta enviada. Ahora finge tranquilidad.'),
     ).toBeVisible();
+    await expect(page.locator('.sticky-label').filter({ hasText: 'Enviada' })).toBeVisible();
+    const sentBox = await page.locator('.sticky-summary').boundingBox();
+    expect(sentBox, `${label}: sent summary`).not.toBeNull();
+    expect(sentBox!.height, `${label}: sent summary height`).toBeGreaterThan(20);
     // Etiqueta residual "Elige una carta" no debe aparecer en la fase enviada.
     await expect(page.locator('.question-foot')).not.toContainText(
       'Elige una carta',
@@ -93,6 +106,10 @@ test('E2E-DEMO-MOBILE · demo 390x844 y 360x800 sin solape ni botones cubiertos'
     await expect(
       page.getByText('Caos en la Mesa · demo en solitario').first(),
     ).toHaveCount(0);
+    await expect(page.locator('.sticky-label').filter({ hasText: 'han votado' })).toBeVisible();
+    const voteSummaryBox = await page.locator('.sticky-summary').boundingBox();
+    expect(voteSummaryBox, `${label}: vote summary`).not.toBeNull();
+    expect(voteSummaryBox!.height, `${label}: vote summary height`).toBeGreaterThan(20);
 
     // La última respuesta debe ser visible completa (no tapada por la barra) al hacer scroll.
     const lastAnswer = page.locator('.vote-grid .vote-card').last();
