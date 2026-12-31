@@ -109,10 +109,12 @@ jobs:
           npm run typecheck:ci & pid_tc=$!
           npm run build & pid_build=$!
           npm test & pid_test=$!
+          npm run test:server:fast & pid_server_fast=$!
           fail=0
           wait $pid_tc || { echo "::error::Typecheck failed"; fail=1; }
           wait $pid_build || { echo "::error::Build failed"; fail=1; }
           wait $pid_test || { echo "::error::Tests failed"; fail=1; }
+          wait $pid_server_fast || { echo "::error::Server fast tests failed"; fail=1; }
           exit $fail
 
       # Cobertura completa solo en main/schedule/manual: alimenta Sonar.
@@ -123,6 +125,12 @@ jobs:
       - name: Tests with coverage (main/nightly)
         if: github.event_name != 'pull_request'
         run: npm run test:coverage
+
+      # Suite completa del servidor (44 archivos, 37 con MongoDB en memoria):
+      # solo main/nightly/manual por coste de arranque de mongod.
+      - name: Server tests full (main/nightly)
+        if: github.event_name != 'pull_request'
+        run: npm run test:server
 
       - name: Build (main/nightly)
         if: github.event_name != 'pull_request'

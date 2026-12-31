@@ -18,7 +18,8 @@
     "format:write": "prettier --write .",
     "test:coverage": "sh scripts/coverage.sh",
     "typecheck:ci": "npm run typecheck -w @party/playtest-bots && npm run typecheck -w @party/e2e",
-    "test:server": "npm run test -w @party/server"
+    "test:server": "npm run test -w @party/server",
+    "test:server:fast": "node --import tsx --test apps/server/test/config.test.ts apps/server/test/retention.test.ts apps/server/test/room-diagnostics.test.ts apps/server/test/session-auth.test.ts apps/server/test/heartbeat.test.ts apps/server/test/packs-loading.test.ts apps/server/test/expiry-tick-logging.test.ts"
   },
   "devDependencies": {
     "prettier": "^3.5.3",
