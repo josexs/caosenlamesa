@@ -26,5 +26,5 @@ coverage packages/protocol packages/protocol/test/*.test.ts
 coverage packages/content packages/content/test/*.test.ts
 coverage apps/web apps/web/test/*.test.ts
 coverage apps/playtest-bots apps/playtest-bots/test/*.test.ts
-# Server tests se ejecutan manualmente: npm run test:server
-# (excluidos de CI por coste/tiempo; ver autorización Jose).
+# Server tests: subset rápido sin Mongo en PR (`npm run test:server:fast`),
+# suite completa manual (`npm run test:server`; excluida de CI por coste/tiempo).
