@@ -19,6 +19,7 @@ import { isDuplicateKeyError } from '../db/store.js';
 import { KeyedMutex } from './mutex.js';
 import { authenticateSession } from './session-auth.js';
 import type { RoomDiagnostics } from './room-diagnostics.js';
+import { safeRecordAnalyticsEvent, type AnalyticsService } from './analytics-service.js';
 
 export class RoomServiceError extends Error {
   code: ProtocolErrorCode;
@@ -61,6 +62,7 @@ type AuthResult = { room: RoomDoc; session: SessionDoc; player: PlayerDoc };
 
 export class RoomService {
   private locks: KeyedMutex;
+  private analytics: AnalyticsService | null;
 
   constructor(
     private store: GameStore,
@@ -69,8 +71,10 @@ export class RoomService {
     // Instancia compartida entre servicios y el barrido de retención: el lock
     // solo protege dentro de este proceso (una instancia de Render).
     locks: KeyedMutex = new KeyedMutex(),
+    analytics: AnalyticsService | null = null,
   ) {
     this.locks = locks;
+    this.analytics = analytics;
   }
 
   /**
@@ -121,6 +125,8 @@ export class RoomService {
         roomStatus: 'waiting',
         playerCount: 1,
       });
+      // CAOS-7: evento anónimo (sin código/alias/playerId).
+      void safeRecordAnalyticsEvent(this.analytics, 'room_created');
       return { session: { sessionToken: token, playerId, roomCode: code }, room: await this.getRoomStateByCode(code), connectionEpoch: 1 };
     }
     throw new RoomServiceError('INTERNAL_ERROR', 'No se pudo generar código de sala.');
@@ -181,6 +187,8 @@ export class RoomService {
           roomStatus: room.status,
           playerCount: state.players.length,
         });
+        // CAOS-7: evento anónimo (sin código/alias/playerId).
+        void safeRecordAnalyticsEvent(this.analytics, 'player_joined');
         return { session: { sessionToken: token, playerId, roomCode: code }, room: state, player, connectionEpoch: 1 };
       } catch (e) {
         if (e instanceof RoomServiceError) {
@@ -213,6 +221,8 @@ export class RoomService {
       await this.transferHostIfNeeded(auth.room._id, auth.player._id, ts);
       await this.maybeExpireEmptyRoom(auth.room._id, ts, code);
       await this.touchRoom(auth.room._id, ts);
+      // CAOS-7: evento anónimo (sin código/alias/playerId).
+      void safeRecordAnalyticsEvent(this.analytics, 'player_left');
       return { room: await this.getRoomStateByCode(code), playerId: auth.player._id };
     });
   }

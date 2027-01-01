@@ -10,6 +10,11 @@ import {
   resolveMetricsRanges,
   type MetricsPeriod,
 } from '../services/metrics-service.js';
+import {
+  formatRoomFunnelCsv,
+  resolveFunnelRange,
+  type AnalyticsService,
+} from '../services/analytics-service.js';
 import type { MongoStudioStore, RatingPreset, RatingSortField } from '../db/store.js';
 import type { MongoMetricsSettingsStore } from '../db/metrics-settings-store.js';
 import type { RoomPurgeOutcome } from '../services/retention-sweep.js';
@@ -23,6 +28,7 @@ interface AdminDeps {
   matchService: MatchService;
   mongoDb: Db;
   metricsSettings: MongoMetricsSettingsStore;
+  analytics: AnalyticsService;
   purgeRoom: (input: { code: string; allowInProgress?: boolean }) => Promise<RoomPurgeOutcome>;
   authService: AdminAuthService;
   allowedOrigins: string[];
@@ -313,6 +319,32 @@ export const adminRoutes = (deps: AdminDeps): FastifyPluginAsync => async (app) 
       updatedAt,
       updatedBy: auth.userId,
     });
+  });
+
+  // ---- analítica de embudo (CAOS-7, anónima) ----
+  // Eventos agregados (crear/unir/iniciar/terminar/abandonar) sin alias,
+  // código de sala, playerId ni identificadores. Solo lectura.
+  app.get('/admin/analytics/funnel', async (req) => {
+    const q = req.query as Record<string, string | undefined>;
+    const period = (['7d', '30d', '90d', 'all'] as const).includes(q.period as never)
+      ? (q.period as MetricsPeriod)
+      : '30d';
+    const { from, to } = resolveFunnelRange(period, new Date());
+    const overview = await deps.analytics.getRoomFunnelOverview(from, to);
+    return { period, ...overview };
+  });
+
+  app.get('/admin/analytics/funnel/export', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const period = (['7d', '30d', '90d', 'all'] as const).includes(q.period as never)
+      ? (q.period as MetricsPeriod)
+      : '30d';
+    const { from, to } = resolveFunnelRange(period, new Date());
+    const overview = await deps.analytics.getRoomFunnelOverview(from, to);
+    const csv = formatRoomFunnelCsv(overview);
+    reply.header('content-type', 'text/csv; charset=utf-8');
+    reply.header('content-disposition', `attachment; filename="room-funnel-${period}.csv"`);
+    return csv;
   });
 
   // ---- purga anticipada de una sala (borrado a petición) ----
