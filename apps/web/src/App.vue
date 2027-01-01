@@ -633,7 +633,7 @@ const savingConfig = ref(false);
 const pendingConfigRequestId = ref<string | null>(null);
 const configDraft = reactive<RoomConfig>({
   maxPlayers: 10, rounds: 10, handSize: 7, answerSeconds: 60, voteSeconds: 30,
-  resultsSeconds: 8, mode: 'familiar', adultHostConfirmed: false,
+  resultsSeconds: 15, mode: 'familiar', adultHostConfirmed: false,
 });
 const deckForDraftMode = computed(() => effectiveDeckInfo.value.find((d) => d.mode === configDraft.mode) ?? null);
 const draftMaxRounds = computed(() => {

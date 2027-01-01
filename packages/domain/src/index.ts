@@ -78,7 +78,7 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   handSize: 7,
   answerSeconds: 60,
   voteSeconds: 30,
-  resultsSeconds: 8,
+  resultsSeconds: 15,
   mode: 'familiar',
   adultHostConfirmed: false,
 };
