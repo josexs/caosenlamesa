@@ -220,3 +220,57 @@ export async function adminSetMetricsBaseline(
     body: payload,
   });
 }
+
+// ---- Analítica de embudo (CAOS-7, anónima: sin alias/código/playerId) ----
+export type FunnelEventName =
+  | 'room_created'
+  | 'player_joined'
+  | 'match_started'
+  | 'match_finished'
+  | 'player_left';
+
+export interface RoomFunnelCounts {
+  room_created: number;
+  player_joined: number;
+  match_started: number;
+  match_finished: number;
+  player_left: number;
+}
+
+export interface RoomFunnelDayRow extends RoomFunnelCounts {
+  day: string;
+}
+
+export interface RoomFunnelOverview {
+  period: MetricsPeriod;
+  from: string | null;
+  to: string;
+  totals: RoomFunnelCounts;
+  days: RoomFunnelDayRow[];
+}
+
+export async function adminFunnelOverview(period: MetricsPeriod = '30d'): Promise<RoomFunnelOverview> {
+  return adminFetch<RoomFunnelOverview>(`/admin/analytics/funnel?period=${period}`);
+}
+
+export async function adminFunnelExportCsv(period: MetricsPeriod = '30d'): Promise<void> {
+  const res = await fetch(`${appConfig.apiUrl}/admin/analytics/funnel/export?period=${period}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = `Error ${res.status}`;
+    try { msg = (JSON.parse(text) as { error?: string }).error ?? msg; } catch { /* noop */ }
+    throw new AdminApiError(msg, 'EXPORT_FAILED', res.status);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `room-funnel-${period}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

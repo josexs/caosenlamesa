@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { adminFetch, adminLogin, adminLogout, adminMe, adminListUsers, adminCreateUser, adminUpdateUser, adminRevokeUserSessions, adminChangePassword, adminMetricsOverview, adminMetricsBaseline, adminSetMetricsBaseline, type MetricsOverview, type MetricsPeriod, type ActivityBaselineSettings, NEXT_STATUS, type AdminUser, type ManagedAdminUser, type StudioCard } from './api';
+import { adminFetch, adminLogin, adminLogout, adminMe, adminListUsers, adminCreateUser, adminUpdateUser, adminRevokeUserSessions, adminChangePassword, adminMetricsOverview, adminMetricsBaseline, adminSetMetricsBaseline, adminFunnelOverview, adminFunnelExportCsv, type MetricsOverview, type MetricsPeriod, type ActivityBaselineSettings, type RoomFunnelOverview, NEXT_STATUS, type AdminUser, type ManagedAdminUser, type StudioCard } from './api';
 import { barHeight, deltaLabel, deltaUp, formatAvg, formatPct, sharePct, shortDayLabel } from './metrics';
 import { comparisonLabel, executeBaselineMutation, loadActivityData, metricsRangeLabel, type BaselineAction } from './baseline';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES, clampPage, pageCount, pageOffset, visibleRange } from './paging';
@@ -869,6 +869,8 @@ const mBaseline = ref<ActivityBaselineSettings | null>(null);
 const mBaselineError = ref<string | null>(null);
 const mBaselineNotice = ref<string | null>(null);
 const mBaselineSaving = ref<BaselineAction | null>(null);
+const mFunnel = ref<RoomFunnelOverview | null>(null);
+const mFunnelError = ref<string | null>(null);
 let metricsRequest = 0;
 
 async function fetchActivity(period: MetricsPeriod) {
@@ -882,17 +884,26 @@ async function refreshActivity(): Promise<void> {
   const seq = ++metricsRequest;
   mLoading.value = true;
   mBaselineError.value = null;
+  mFunnelError.value = null;
   try {
-    const data = await fetchActivity(mPeriod.value);
+    const [data, funnel] = await Promise.all([
+      fetchActivity(mPeriod.value),
+      adminFunnelOverview(mPeriod.value).catch((e: unknown) => {
+        mFunnelError.value = e instanceof Error ? e.message : 'No se pudo cargar el embudo de eventos.';
+        return null;
+      }),
+    ]);
     if (seq !== metricsRequest) return;
     mBaseline.value = data.settings;
     mData.value = data.overview;
+    mFunnel.value = funnel;
     mLoaded.value = true;
   } catch (e) {
     if (seq !== metricsRequest) return;
     // Sin baseline legible no se muestran métricas que parezcan históricas completas.
     mBaseline.value = null;
     mData.value = null;
+    mFunnel.value = null;
     mLoaded.value = false;
     mBaselineError.value = e instanceof Error ? e.message : 'No se pudo cargar el periodo de medición.';
     say('err', mBaselineError.value);
@@ -961,6 +972,19 @@ const mComparisonText = computed(() => {
 const mDistTotal = computed(() =>
   (mData.value?.roundsConfigDist ?? []).reduce((sum, r) => sum + r.count, 0),
 );
+const mFunnelMax = computed(() => {
+  const t = mFunnel.value?.totals;
+  if (!t) return 1;
+  return Math.max(1, t.room_created, t.player_joined, t.match_started, t.match_finished, t.player_left);
+});
+
+async function exportFunnelCsv() {
+  try {
+    await adminFunnelExportCsv(mPeriod.value);
+  } catch (e) {
+    say('err', e instanceof Error ? e.message : 'No se pudo exportar el embudo.');
+  }
+}
 const mLabelEvery = computed(() => {
   const n = mData.value?.evolution.length ?? 0;
   if (n <= 10) return 1;
@@ -1856,6 +1880,46 @@ onMounted(() => {
                 <p v-else class="muted">Sin partidas con actividad en el periodo.</p>
                 <p v-if="mData.stats.matches > 0" class="m-sum">Suma de la distribución: {{ mDistTotal }} / {{ mData.stats.matches }} partidas</p>
               </div>
+            </section>
+
+            <section class="m-card m-funnel-events" aria-label="Embudo por eventos anónimos">
+              <header class="m-card-head">
+                <div><p class="m-eyebrow">Eventos anónimos · sin PII</p><h4>Embudo por eventos</h4></div>
+                <div class="m-card-actions">
+                  <span class="m-chip">Sin alias ni código</span>
+                  <button class="btn btn-secondary btn-sm" :disabled="mLoading" @click="exportFunnelCsv">Exportar CSV</button>
+                </div>
+              </header>
+              <p class="muted m-help">Conteo de eventos registrados sin alias, sin código de sala y sin identificadores de jugador/sesión. Sirve para ver el embudo agregado sin poder reconstruir salas ni personas.</p>
+              <p v-if="mFunnelError" class="error" role="status">{{ mFunnelError }}</p>
+              <div v-else-if="mFunnel" class="funnel">
+                <div class="funnel-row">
+                  <div class="funnel-label"><span>Salas creadas</span><small>evento: crear</small></div>
+                  <div class="funnel-bar"><i :style="{ width: sharePct(mFunnel.totals.room_created, mFunnelMax) + '%' }"></i></div>
+                  <strong>{{ mFunnel.totals.room_created }}</strong>
+                </div>
+                <div class="funnel-row">
+                  <div class="funnel-label"><span>Jugadores unidos</span><small>evento: unir</small></div>
+                  <div class="funnel-bar"><i :style="{ width: sharePct(mFunnel.totals.player_joined, mFunnelMax) + '%' }"></i></div>
+                  <strong>{{ mFunnel.totals.player_joined }}</strong>
+                </div>
+                <div class="funnel-row">
+                  <div class="funnel-label"><span>Partidas iniciadas</span><small>evento: iniciar</small></div>
+                  <div class="funnel-bar"><i :style="{ width: sharePct(mFunnel.totals.match_started, mFunnelMax) + '%' }"></i></div>
+                  <strong>{{ mFunnel.totals.match_started }}</strong>
+                </div>
+                <div class="funnel-row">
+                  <div class="funnel-label"><span>Partidas terminadas</span><small>evento: terminar</small></div>
+                  <div class="funnel-bar done"><i :style="{ width: sharePct(mFunnel.totals.match_finished, mFunnelMax) + '%' }"></i></div>
+                  <strong>{{ mFunnel.totals.match_finished }}</strong>
+                </div>
+                <div class="funnel-row">
+                  <div class="funnel-label"><span>Abandonos explícitos</span><small>evento: abandonar</small></div>
+                  <div class="funnel-bar warn"><i :style="{ width: sharePct(mFunnel.totals.player_left, mFunnelMax) + '%' }"></i></div>
+                  <strong>{{ mFunnel.totals.player_left }}</strong>
+                </div>
+              </div>
+              <p v-else class="muted">Sin datos de embudo.</p>
             </section>
 
             <section class="m-card m-evo" aria-label="Evolución diaria">

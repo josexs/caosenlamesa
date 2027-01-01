@@ -31,6 +31,7 @@ import type { GameStore, PlayerDoc, RoomDoc, SessionDoc } from '../db/store.js';
 import { KeyedMutex } from './mutex.js';
 import { authenticateSession } from './session-auth.js';
 import type { RoomDiagnostics } from './room-diagnostics.js';
+import { safeRecordAnalyticsEvent, type AnalyticsService } from './analytics-service.js';
 
 export class MatchServiceError extends Error {
   code: ProtocolErrorCode;
@@ -120,17 +121,19 @@ export class MatchService {
   private rng: () => number;
   private now: () => number;
   private locks: KeyedMutex;
+  private analytics: AnalyticsService | null;
 
   constructor(
     private store: GameStore,
     packs: ContentPack[],
-    opts?: { rng?: () => number; now?: () => number; diagnostics?: RoomDiagnostics; locks?: KeyedMutex },
+    opts?: { rng?: () => number; now?: () => number; diagnostics?: RoomDiagnostics; locks?: KeyedMutex; analytics?: AnalyticsService | null },
   ) {
     this.rng = opts?.rng ?? Math.random;
     this.now = opts?.now ?? Date.now;
     this.diagnostics = opts?.diagnostics ?? null;
     // Compartido con RoomService y el barrido de retención cuando se inyecta.
     this.locks = opts?.locks ?? new KeyedMutex();
+    this.analytics = opts?.analytics ?? null;
     this.setDecks(collectPackCards(packs));
   }
 
@@ -360,6 +363,8 @@ export class MatchService {
       await this.store.deleteMatch(room._id).catch(() => undefined);
       throw e;
     }
+    // CAOS-7: evento anónimo (sin código/alias/playerId).
+    void safeRecordAnalyticsEvent(this.analytics, 'match_started');
   }
 
   async submitAnswer(
@@ -516,6 +521,10 @@ export class MatchService {
 
       if (changed) {
         await this.saveMatch(room._id, state, completedAt);
+        if (completedAt) {
+          // CAOS-7: evento anónimo (sin código/alias/playerId).
+          void safeRecordAnalyticsEvent(this.analytics, 'match_finished');
+        }
         this.emit(code);
       }
       this.scheduleTick(code);

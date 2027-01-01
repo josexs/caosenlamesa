@@ -22,6 +22,7 @@ import { MatchService } from './services/match-service.js';
 import { RoomHub } from './ws/room-hub.js';
 import { AdminAuthService } from './services/admin-auth-service.js';
 import { RoomDiagnostics } from './services/room-diagnostics.js';
+import { AnalyticsService } from './services/analytics-service.js';
 import { sweepExpiredSessions } from './services/expiry-sweep.js';
 import { purgeRoomNow, runRetentionSweep } from './services/retention-sweep.js';
 import { KeyedMutex } from './services/mutex.js';
@@ -42,6 +43,7 @@ export interface BuiltApp {
   studioStore: MongoStudioStore;
   metricsSettingsStore: MongoMetricsSettingsStore;
   diagnostics: RoomDiagnostics;
+  analyticsService: AnalyticsService;
   roomService: RoomService;
   roomHub: RoomHub;
   matchService: MatchService;
@@ -114,9 +116,11 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
   const studioStore = new MongoStudioStore(mongo.db);
   const metricsSettingsStore = new MongoMetricsSettingsStore(mongo.db);
   const diagnostics = new RoomDiagnostics(app.log, config.appVersion);
+  // Analítica anónima de embudo (CAOS-7): sin alias/código/playerId.
+  const analyticsService = new AnalyticsService(mongo.db);
   // Un único lock por sala para todos los servicios y el barrido de retención.
   const roomLocks = ctx.locks;
-  const roomService = new RoomService(gameStore, config.reconnectGraceMs, diagnostics, roomLocks);
+  const roomService = new RoomService(gameStore, config.reconnectGraceMs, diagnostics, roomLocks, analyticsService);
 
   const roomHub = new RoomHub(roomService, config.reconnectGraceMs, diagnostics);
   ctx.state.roomHub = roomHub;
@@ -128,7 +132,7 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
 
   // Server-authoritative match loop. Decks come exclusively from MongoDB
   // published cards (Content Studio); no JSON fallback at runtime.
-  const matchService = new MatchService(gameStore, [], { diagnostics, locks: roomLocks });
+  const matchService = new MatchService(gameStore, [], { diagnostics, locks: roomLocks, analytics: analyticsService });
   ctx.state.matchService = matchService;
   roomHub.setMatchService(matchService);
   matchService.onChange = (roomCode: string) => { void roomHub.broadcastMatch(roomCode); };
@@ -187,6 +191,7 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
       matchService,
       mongoDb: mongo.db,
       metricsSettings: metricsSettingsStore,
+      analytics: analyticsService,
       purgeRoom: (input) =>
         purgeRoomNow({
           store: gameStore,
@@ -206,6 +211,7 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
     studioStore,
     metricsSettingsStore,
     diagnostics,
+    analyticsService,
     roomService,
     roomHub,
     matchService,
@@ -312,6 +318,14 @@ async function warmUp(ctx: StartupContext, services: Omit<BuiltApp, 'app'>): Pro
   } catch (err) {
     app.log.error({ err }, 'rating indexes could not be ensured');
     markPhase(state, app.log, 'ratings:indexes:failed');
+  }
+
+  try {
+    await services.analyticsService.ensureIndexes();
+    markPhase(state, app.log, 'analytics:indexes:completed');
+  } catch (err) {
+    app.log.error({ err }, 'analytics indexes could not be ensured');
+    markPhase(state, app.log, 'analytics:indexes:failed');
   }
 
   // Resume in-progress matches after a restart (deadlines re-armed from stored state).
