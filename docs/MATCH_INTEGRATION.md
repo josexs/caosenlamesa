@@ -93,7 +93,8 @@ absolutos del servidor, puntuación 3/0 con empates, ganadores por total.
 - Contador atrás: es solo presentación; el servidor manda. Sonidos y hápticos
   siguen sin implementarse.
 - E2E moderno de navegador: no existe todavía. La cobertura real está en
-  `apps/server/test/match-flow.test.ts` (ciclo completo + 3 clientes WS) y en
+  `apps/server/test/match-flow.test.ts` (ciclo completo) y
+  `apps/server/test/match-flow-ws.test.ts` (3 clientes WebSocket) y en
   el QA aislado de protocolo, que se ejecuta con:
   `QA_PORT=3200 npm run qa -w @party/server` (21 pasos, MongoDB en memoria).
   El antiguo Protractor no se usa.
