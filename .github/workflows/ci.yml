@@ -140,6 +140,63 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  server-full:
+    name: server full (Ubuntu)
+    # Suite completa con MongoDB en memoria. Se ejecuta a mano
+    # (workflow_dispatch) y en nightly, nunca en PR para mantener el PR rápido.
+    # Sin --test-force-exit: la limpieza de mongod vive en los tests y en el
+    # chequeo final de procesos huérfanos.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Cache mongodb-memory-server binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Full server suite (sequential)
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:server 2>&1 | tee server-full.log
+
+      - name: Check for orphan mongod processes
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          sleep 2
+          if pgrep -x mongod >/dev/null; then
+            echo "::error::mongod orphan(s) after full suite:"
+            pgrep -a mongod
+            exit 1
+          fi
+          echo "No orphan mongod processes."
+
+      - name: Upload full suite log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-full-log
+          path: server-full.log
+          retention-days: 7
+
   e2e:
     name: e2e
     runs-on: ubuntu-latest
