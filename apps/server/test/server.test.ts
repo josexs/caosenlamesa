@@ -6,7 +6,9 @@ import { connectMongo } from '../src/db/mongo.js';
 import { MongoStudioStore } from '../src/db/store.js';
 import { makeMongoConfig, publishUnits, closeTestMongo } from './mongo-test.ts';
 
-after(async () => { await closeTestMongo(); });
+after(async () => {
+  await closeTestMongo();
+});
 
 async function makeConfig(): Promise<ServerConfig> {
   return makeMongoConfig();
@@ -18,7 +20,11 @@ async function makeReadyConfig(): Promise<ServerConfig> {
   const mongo = await connectMongo(config.mongodbUri, config.mongodbDb);
   try {
     const studioStore = new MongoStudioStore(mongo.db);
-    await publishUnits(studioStore, null, { count: 4, answersPerUnit: 6, prefix: 'ready' });
+    await publishUnits(studioStore, null, {
+      count: 4,
+      answersPerUnit: 6,
+      prefix: 'ready',
+    });
   } finally {
     await mongo.close();
   }
@@ -48,7 +54,7 @@ test('server starts, /live is liveness and /ready reports MongoDB + decks', asyn
 });
 
 test('WebSocket accepts connection and responds to ping', async (t) => {
-  const config = await makeConfig();
+  const config = await makeReadyConfig();
   const { app } = await buildApp(config);
   t.after(async () => {
     await app.close();
@@ -74,7 +80,14 @@ test('WebSocket accepts connection and responds to ping', async (t) => {
   assert.equal(messages[0]?.type, 'server.welcome');
   assert.equal(messages[0]?.payload?.protocolVersion, '1.0');
 
-  ws.send(JSON.stringify({ v: '1.0', type: 'client.ping', requestId: 'r1', payload: { ts: 123 } }));
+  ws.send(
+    JSON.stringify({
+      v: '1.0',
+      type: 'client.ping',
+      requestId: 'r1',
+      payload: { ts: 123 },
+    }),
+  );
   await new Promise((r) => setTimeout(r, 100));
 
   const pong = messages.find((m) => m.type === 'server.pong');
