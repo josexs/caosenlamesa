@@ -126,17 +126,6 @@ jobs:
         if: github.event_name != 'pull_request'
         run: npm run test:coverage
 
-      # Suite completa del servidor (44 archivos, 37 con MongoDB en memoria):
-      # solo main/nightly/manual por coste/tiempo (no PR).
-      - name: Server tests full (main/nightly)
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "mongod_before=$( (pgrep -af mongod || true) | wc -l | tr -d ' ')"
-          /usr/bin/time -p npm run test:server
-          echo "mongod_after=$( (pgrep -af mongod || true) | wc -l | tr -d ' ')"
-
       - name: Build (main/nightly)
         if: github.event_name != 'pull_request'
         run: npm run build

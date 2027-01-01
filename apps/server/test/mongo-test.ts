@@ -9,10 +9,43 @@ import { loadRetentionConfig, type ServerConfig } from '../src/config.ts';
 let mongod: MongoMemoryServer | null = null;
 let counter = 0;
 
+// Limita arranques simultáneos de mongod-memory-server para evitar saturación
+// cuando node --test ejecuta archivos en paralelo (causa hangs/timeouts en CI).
+const MONGOD_START_CONCURRENCY = Math.max(
+  1,
+  Number(process.env.MONGOD_START_CONCURRENCY ?? '2') || 2,
+);
+let mongodStartSlots = MONGOD_START_CONCURRENCY;
+const mongodStartQueue: Array<() => void> = [];
+
+async function acquireMongodStartSlot(): Promise<void> {
+  if (mongodStartSlots > 0) {
+    mongodStartSlots -= 1;
+    return;
+  }
+  await new Promise<void>((resolve) => mongodStartQueue.push(resolve));
+}
+
+function releaseMongodStartSlot(): void {
+  const next = mongodStartQueue.shift();
+  if (next) next();
+  else mongodStartSlots += 1;
+}
+
 /** Servidor MongoDB en memoria compartido (una sola descarga/binario por proceso). */
 export async function mongoUri(): Promise<string> {
   if (!mongod) {
-    mongod = await MongoMemoryServer.create();
+    await acquireMongodStartSlot();
+    try {
+      if (!mongod) {
+        mongod = await MongoMemoryServer.create();
+        const inst = (mongod as any)?._instanceInfo?.instance;
+        const pid = inst?.mongodProcess?.pid;
+        console.error(`[mongo-test] started mongod pid=${pid ?? 'unknown'} cwdPid=${process.pid}`);
+      }
+    } finally {
+      releaseMongodStartSlot();
+    }
   }
   return mongod.getUri();
 }
@@ -84,6 +117,7 @@ export async function closeTestMongo(): Promise<void> {
     killPid(killerPid);
     destroyChildStreams(mongodProc);
     destroyChildStreams(killerProc);
+    console.error(`[mongo-test] stopped mongod pid=${mongodPid ?? 'unknown'} killerPid=${killerPid ?? 'unknown'} cwdPid=${process.pid}${timedOut ? ' timedOut' : ''}`);
   }
 }
 
