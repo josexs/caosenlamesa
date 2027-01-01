@@ -107,15 +107,18 @@ test('E2E-ROUTING+DEMO · rutas limpias, compat hash y puntuación demo', async 
 
   // QR src es data URL pero se genera del link limpio (lo validamos por el link visible y por navegación).
   await page.goto(`/join/${code}`);
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(new RegExp(`/join/${code}$`));
   await expect(page.getByLabel('Código de sala')).toHaveValue(code);
+  await expect(page.getByLabel('Tu alias')).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Unirse a la partida', exact: true }),
   ).toBeVisible();
+  // Pantalla directa: sin hero/crear/demo compitiendo.
+  await expect(page.getByRole('heading', { name: /tus amigos tienen la respuesta/i })).toHaveCount(0);
 
-  // Enlace viejo hash join.
+  // Enlace viejo hash join -> migra a ruta limpia.
   await page.goto(`/#/join/${code}`);
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(new RegExp(`/join/${code}$`));
   await expect(page.getByLabel('Código de sala')).toHaveValue(code);
 
   // Ruta desconocida: mensaje claro (no portada silenciosa).
