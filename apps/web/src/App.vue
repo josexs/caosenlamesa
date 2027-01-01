@@ -22,8 +22,6 @@ import {
   settlePendingEntry,
   writeDeckCache,
 } from './connection';
-import StudioAdmin from './admin/StudioAdmin.vue';
-import BrandLogo from './components/BrandLogo.vue';
 import BrandMark from './components/BrandMark.vue';
 import {
   JOIN_TIMEOUT_MESSAGE,
@@ -34,7 +32,6 @@ import {
   classifyEntrySuccess,
   classifyRoomError,
   createPendingRestore,
-  createSessionRequestLog,
   deadRoomEntryOutcome,
   decideErrorResponse,
   isCreateError,
@@ -65,6 +62,15 @@ import { errorText } from './errors';
 import { navigationKey } from './navigation';
 import { isAdminPath, navigate, parseJoinCodeFromPath, resolveRoute } from './router';
 import { createOnceResources } from './once-resources';
+import HomeScreen from './screens/HomeScreen.vue';
+import JoinScreen from './screens/JoinScreen.vue';
+import CreateScreen from './screens/CreateScreen.vue';
+import LobbyScreen from './screens/LobbyScreen.vue';
+import GameScreen from './screens/GameScreen.vue';
+import { reactiveRefs } from './reactive-refs';
+import { useHistory } from './composables/useHistory';
+import { useWebSocket } from './composables/useWebSocket';
+import { useSession } from './composables/useSession';
 import { activeEligibleIds, activeVoteProgress, canConfirmVote, pendingVoters, selfVoteAllowed, voteCountsVisible, voteMark, votesLabel } from './voting';
 import { answerSubmissionMessage, createSubmissionTimers, idleSubmissions, resetSubmissions, submissionDisconnected, submissionExpired, submissionError, submissionRequestId, submissionSent, submissionStateReceived, voteSubmissionMessage, type SubmissionOutcome, type SubmissionState } from './action-state';
 import { attemptHostAction, hostActionDisconnected, hostActionError, hostActionExpired, hostActionStateReceived, hostRequestId, idleHostAction, resetHostAction, type HostActionKind, type HostActionState, type HostOutcome } from './host-action-state';
@@ -130,21 +136,7 @@ type MatchSummary = {
   standings: Array<{ playerId: string; alias: string; score: number; position: number }>;
 };
 
-const view = ref<'home' | 'create' | 'joinInvite' | 'join' | 'lobby' | 'game' | 'admin'>('home');
-/** Documento legal abierto en el pie (null = cerrado). */
-const legalDoc = ref<null | 'privacy' | 'terms' | 'contact' | 'adult'>(null);
-const legalTitle = computed(() => ({
-  privacy: 'Privacidad',
-  terms: 'Términos de uso',
-  contact: 'Contacto',
-  adult: 'Modo +18',
-} as const)[legalDoc.value ?? 'privacy']);
-
-function replacePath(path: string): void {
-  if (window.location.pathname !== path || window.location.hash) {
-    window.history.replaceState(null, '', path);
-  }
-}
+const { view, legalDoc, legalTitle, replacePath } = useHistory();
 
 function goHome() {
   const fromAdmin = view.value === 'admin';
@@ -185,14 +177,28 @@ const notice = ref<string | null>(null);
 /** Aviso discreto de una entrada rechazada, visible para el anfitrión. */
 const joinNotice = ref<string | null>(null);
 let joinNoticeTimer: number | null = null;
-const connected = ref(false);
-// Boot phase for cold starts (Render Free sleeps): 'connecting' is quiet,
-// 'waking' shows the non-blocking notice, 'failed' offers a retry. After
-// 'ready', later drops keep using the existing `connected` warn banner.
-const bootPhase = ref<'connecting' | 'waking' | 'ready' | 'failed'>('connecting');
-// Intención de crear/unirse pulsada mientras el backend despertaba: se
-// ejecuta una sola vez cuando hay transporte, nunca se reenvía sola.
 const pendingEntry = ref<'create' | 'join' | null>(null);
+const now = ref(Date.now());
+const {
+  socket,
+  liveness,
+  clockSync,
+  backendBoot,
+  connected,
+  bootPhase,
+  bootErrorCode,
+  bootAttempts,
+  BOOT_AUTO_RETRY_MS,
+  warmBackendOnce,
+  clearBootAutoRetry,
+  hasBootAutoRetry,
+  setBootAutoRetry,
+  markBootStarted,
+  resetBootSuccess,
+  markBootFailure,
+  startClockPing,
+  stopClockPing,
+} = useWebSocket(reqId);
 const room = ref<Room | null>(null);
 const me = ref<{ playerId: string; roomCode: string; sessionToken: string; alias: string } | null>(null);
 const match = ref<PublicMatch | null>(null);
@@ -241,40 +247,6 @@ const inviteRoomMode = ref<'familiar' | 'adult' | 'chaos' | null>(null);
 const createAdultConfirmed = ref(false);
 const createMode = ref<'familiar' | 'adult' | 'chaos'>('familiar');
 const deckInfo = ref<Array<{ mode: string; questions: number; answers: number }>>(readDeckCache(localStorage) ?? []);
-const now = ref(Date.now());
-// Reloj del servidor: única fuente temporal de las cuentas atrás.
-const socket = new RoomSocket();
-// Liveness del transporte: un ping sin respuesta descarta el socket (posible
-// medio-abierto) y reconecta; la sesión guardada no se toca.
-const liveness = new LivenessWatchdog({
-  setTimer: (fn, ms) => window.setTimeout(fn, ms),
-  clearTimer: (id) => window.clearTimeout(id),
-  onDead: () => socket.drop(),
-});
-const clockSync = new ClockSync({
-  send: (message) => {
-    const sent = socket.send(message);
-    if (sent) liveness.expectResponse();
-    return sent;
-  },
-  now: () => Date.now(),
-  mono: () => performance.now(),
-  requestId: () => reqId(),
-});
-let clockPingTimer: number | null = null;
-
-// Arranque del backend: primero despierta Render por HTTP (/ready, sin caché)
-// con reintentos acotados; solo entonces abre el WebSocket. Single-flight para
-// que varios caminos de entrada compartan una única secuencia de sondeo.
-const backendBoot = createBackendBoot({
-  probe: (remainingMs) => fetchReady(appConfig.apiUrl, Math.min(HEALTH_TIMEOUT_MS, remainingMs)),
-  connect: () => socket.connect(),
-  onPhase: (p) => { if (bootPhase.value === 'connecting') bootPhase.value = p; },
-});
-
-// Warm-up no bloqueante: despierta Render al montar la app (portada, demo o
-// invitación), una sola vez por sesión y sin errores visibles.
-const warmBackendOnce = createWarmup(() => fetchReady(appConfig.apiUrl, HEALTH_TIMEOUT_MS));
 
 const form = reactive({ alias: '', code: '', maxPlayers: 10, rounds: 10, handSize: 7, answerSeconds: 60, voteSeconds: 30 });
 // Arranque del juego idempotente: el mismo ciclo sirve para la entrada normal y
@@ -316,7 +288,7 @@ let createTimer: number | null = null;
 // Generación de sesión + requestIds enviados con credenciales: permite saber
 // si una respuesta pertenece a una sesión anterior (p. ej. el room.leave que
 // se envía justo antes de limpiar la sesión local).
-const sessionRequestLog = createSessionRequestLog();
+const { sessionRequestLog, loadSession } = useSession();
 // Coordinación entre pestañas: localStorage comparte una única sesión por
 // origen. Web Locks arbitra quién es propietaria; el canal avisa y permite
 // el takeover. Sin APIs, el cierre 4001 evita el bucle de reconexión.
@@ -438,9 +410,7 @@ function dropPendingCreate() {
 }
 
 function saveSession() { if (me.value) { localStorage.setItem('party.session', JSON.stringify(me.value)); setRestoreDetached(sessionStorage, false); restoreAttempted = false; } }
-function loadSession() {
-  try { const raw = localStorage.getItem('party.session'); return raw ? JSON.parse(raw) : null; } catch { return null; }
-}
+
 function clearSession() {
   // Cualquier respuesta pendiente de la sesión cerrada deja de ser atribuible.
   rotateSessionGeneration(sessionRequestLog);
@@ -1136,16 +1106,6 @@ socket.on((msg) => {
   }
 });
 
-const bootErrorCode = ref<string | null>(null);
-let bootAutoRetryTimer: number | null = null;
-const bootAttempts = ref(0);
-let bootStartedAt = 0;
-const BOOT_AUTO_RETRY_MS = [3000, 5000, 8000, 13000, 20000];
-
-function clearBootAutoRetry() {
-  if (bootAutoRetryTimer !== null) { clearTimeout(bootAutoRetryTimer); bootAutoRetryTimer = null; }
-}
-
 function scheduleBootAutoRetry() {
   clearBootAutoRetry();
   if (bootAttempts.value >= 10) {
@@ -1158,8 +1118,8 @@ function scheduleBootAutoRetry() {
   // Mantener estado visible de espera (con código de diagnóstico) mientras el
   // reintento automático llega; no dejar un callejón sin salida.
   bootPhase.value = 'waking';
-  bootAutoRetryTimer = window.setTimeout(() => {
-    bootAutoRetryTimer = null;
+  setBootAutoRetry(() => {
+    clearBootAutoRetry();
     if (socket.connected || bootPhase.value === 'connecting') return;
     void ensureSocket().then(afterBootReady);
   }, delay);
@@ -1187,28 +1147,17 @@ async function ensureSocket() {
   // wakes a suspended Render instance, and only after it answers is the
   // WebSocket opened. On failure it auto-retries with backoff (no manual loop).
   if (socket.connected) {
-    bootPhase.value = 'ready';
-    connected.value = true;
-    bootErrorCode.value = null;
-    bootAttempts.value = 0; bootStartedAt = 0;
-    clearBootAutoRetry();
+    resetBootSuccess();
     return;
   }
   clearBootAutoRetry();
-  bootAttempts.value += 1;
-  if (bootStartedAt === 0) bootStartedAt = Date.now();
+  markBootStarted();
   bootPhase.value = 'connecting';
   try {
     await backendBoot.boot();
-    bootPhase.value = 'ready';
-    connected.value = true;
-    bootErrorCode.value = null;
-    bootAttempts.value = 0; bootStartedAt = 0;
-    clearBootAutoRetry();
+    resetBootSuccess();
   } catch {
-    connected.value = false;
-    bootErrorCode.value = bootDiagnosticCode(bootAttempts.value, Date.now() - bootStartedAt);
-    const coldStart = !backendBoot.ready;
+    const coldStart = markBootFailure();
     scheduleBootAutoRetry();
     if (!coldStart) {
       // El servidor ya respondió /ready: el fallo es de WebSocket/conexión,
@@ -1223,7 +1172,7 @@ function retryConnection() {
   if (bootPhase.value === 'connecting') return;
   // Durante la espera entre reintentos automáticos (waking + timer pendiente)
   // se permite forzar un reintento manual; si hay sondeo en curso, no.
-  if (bootPhase.value === 'waking' && bootAutoRetryTimer === null) return;
+  if (bootPhase.value === 'waking' && !hasBootAutoRetry()) return;
   error.value = null;
   bootErrorCode.value = null;
   clearBootAutoRetry();
@@ -1356,7 +1305,7 @@ onMounted(async () => {
   // Warm-up no bloqueante (deduplicado): despierta Render desde la primera
   // carga en portada, demo o enlace de invitación sin bloquear navegación.
   void warmBackendOnce();
-  clockPingTimer = window.setInterval(() => clockSync.ping(), 25_000);
+  startClockPing();
 
   const route = resolveRoute(window.location.pathname);
 
@@ -1379,7 +1328,7 @@ onMounted(async () => {
   await resumeGameSession();
 });
 onUnmounted(() => {
-  if (clockPingTimer !== null) { window.clearInterval(clockPingTimer); clockPingTimer = null; }
+  stopClockPing();
   releaseZoomLock?.();
   releaseZoomLock = null;
   window.removeEventListener('popstate', onRoomBackGuard);
@@ -1858,753 +1807,123 @@ function resetRatingFeedback(questionCardId: string | null) {
   ratingQuery.value = ratingQueryInvalidated();
   ratingAction.value = resetRatingAction(ratingAction.value, questionCardId).state;
 }
+
+const ui = reactiveRefs({
+  view, legalDoc, legalTitle, loading, actionLoading, error, notice, joinNotice,
+  connected, bootPhase, pendingEntry, room, me, match, selectedAnswer, votedId, mySubmittedAnswerText,
+  submissions, hostAction, ratingAction, myRating, freeText, showAnswerForm,
+  joinAdultAccepted, joinFromInvite, inviteRoomMode, createAdultConfirmed, createMode,
+  deckInfo, now, form, restoringSession, restoreOffer, tabState, tabConflictAlias, showTabConflict,
+  inviteModeLabel, joinInviteDisabled, isHost, connectedPlayers, deckForMode, maxRounds, modeLabel,
+  editingConfig, savingConfig, configDraft, deckForDraftMode, draftMaxRounds,
+  round, phase, showRating, leaderboard, finalStandings, finalChampions, finalTitle, finalRounds,
+  roundWinners, winningTexts, tally, tallyTotalVotes, iSubmitted, iVoted, activeVoterIds, voteProgress,
+  pendingVotersList, myRevealedAnswerId, isVotingOwnAnswer, canSubmit, responseRemainingMs, voteRemainingMs, resultsRemainingMs, isFinalRound,
+  bootErrorCode, bootAttempts, leaveCancelButton, leaveConfirmButton, leave,
+  inviteUrl, inviteText, whatsappUrl, qrDataUrl, canNativeShare,
+  goHome, goCreate, goCreateMode, goDemo, leaveJoinInvite, joinRoom, createRoom, cancelJoin, cancelPendingEntry,
+  retryConnection, resumeOfferedSession, discardOfferedSession, useThisTab, enterAsAnotherIdentity,
+  copyCode, copyInviteLink, shareInvite, startMatch, startEditConfig, saveConfig, cancelEditConfig, setDraftMode,
+  acceptAdultInLobby, sendAnswer, sendVote, requestRematch, shareResultImage, refreshMatch, sendRating, queryMyRating,
+  joinNames, leaveOpen, leaveBusy,
+});
 </script>
 
 <template>
-  <div class="app" :data-mode="room?.config.mode ?? createMode" :class="{ 'admin-zoom-locked': view === 'admin' }">
+  <div class="app" :data-mode="ui.room?.config.mode ?? ui.createMode" :class="{ 'admin-zoom-locked': ui.view === 'admin' }">
     <div class="bg-noise"></div>
-    <header class="topbar" :class="{ 'topbar-admin': view === 'admin' }">
+    <header class="topbar" :class="{ 'topbar-admin': ui.view === 'admin' }">
       <div class="topbar-inner">
-        <button class="brand brand-home-link" @click="leave.request" aria-label="Ir al inicio">
+        <button class="brand brand-home-link" @click="ui.leave.request" aria-label="Ir al inicio">
           <BrandMark />
         </button>
         <div class="top-status">
-          <span v-if="room" class="code-chip" :title="room.code">{{ room.code }}</span>
-          <span v-if="me && room" class="me-chip" :title="me.alias">{{ me.alias }}</span>
+          <span v-if="ui.room" class="code-chip" :title="ui.room.code">{{ ui.room.code }}</span>
+          <span v-if="ui.me && ui.room" class="me-chip" :title="ui.me.alias">{{ ui.me.alias }}</span>
         </div>
       </div>
     </header>
 
-    <p v-if="error" class="banner error-banner" role="alert">{{ error }} <button class="link-btn" @click="error = null">cerrar</button></p>
-    <p v-else-if="bootPhase === 'failed'" class="banner error-banner" role="alert">{{ bootErrorCode ? bootFailureMessage(bootErrorCode) : FAILED_MESSAGE }} <button class="link-btn" @click="retryConnection">Reintentar ahora</button></p>
-    <p v-else-if="bootPhase === 'waking'" class="banner info-banner" role="status" aria-live="polite">{{ WAKING_MESSAGE }}<span v-if="bootAttempts > 1" class="diag-code"> (intento {{ bootAttempts }}…)</span><span v-if="bootErrorCode" class="diag-code"> ({{ bootErrorCode }})</span> <button class="link-btn" type="button" @click="retryConnection">Reintentar ahora</button></p>
-    <p v-else-if="!connected && !showTabConflict && bootPhase !== 'connecting'" class="banner warn-banner" role="status">Sin conexión con el servidor. Reintentando…</p>
-    <output v-if="pendingEntry" class="banner info-banner">
-      {{ pendingEntry === 'create' ? 'En cuanto el servidor esté listo, se creará la sala.' : 'En cuanto el servidor esté listo, entrarás en la partida.' }}
-      <button class="link-btn" @click="cancelPendingEntry">cancelar</button>
+    <p v-if="ui.error" class="banner error-banner" role="alert">{{ ui.error }} <button class="link-btn" @click="ui.error = null">cerrar</button></p>
+    <p v-else-if="ui.bootPhase === 'failed'" class="banner error-banner" role="alert">{{ ui.bootErrorCode ? bootFailureMessage(ui.bootErrorCode) : FAILED_MESSAGE }} <button class="link-btn" @click="ui.retryConnection">Reintentar ahora</button></p>
+    <p v-else-if="ui.bootPhase === 'waking'" class="banner info-banner" role="status" aria-live="polite">{{ WAKING_MESSAGE }}<span v-if="ui.bootAttempts > 1" class="diag-code"> (intento {{ ui.bootAttempts }}…)</span><span v-if="ui.bootErrorCode" class="diag-code"> ({{ ui.bootErrorCode }})</span> <button class="link-btn" type="button" @click="ui.retryConnection">Reintentar ahora</button></p>
+    <p v-else-if="!ui.connected && !ui.showTabConflict && ui.bootPhase !== 'connecting'" class="banner warn-banner" role="status">Sin conexión con el servidor. Reintentando…</p>
+    <output v-if="ui.pendingEntry" class="banner info-banner">
+      {{ ui.pendingEntry === 'create' ? 'En cuanto el servidor esté listo, se creará la sala.' : 'En cuanto el servidor esté listo, entrarás en la partida.' }}
+      <button class="link-btn" @click="ui.cancelPendingEntry">cancelar</button>
     </output>
-    <p v-if="notice" class="banner ok-banner" role="status">{{ notice }}</p>
-    <p v-if="joinNotice" class="banner warn-banner" role="status">{{ joinNotice }} <button class="link-btn" @click="joinNotice = null">cerrar</button></p>
-    <div v-if="restoreOffer && (view === 'home' || view === 'joinInvite')" class="banner info-banner restore-offer" role="status">
-      <span>Sesión guardada: sala {{ restoreOffer.roomCode }} como {{ restoreOffer.alias }}.</span>
+    <p v-if="ui.notice" class="banner ok-banner" role="status">{{ ui.notice }}</p>
+    <p v-if="ui.joinNotice" class="banner warn-banner" role="status">{{ ui.joinNotice }} <button class="link-btn" @click="ui.joinNotice = null">cerrar</button></p>
+    <div v-if="ui.restoreOffer && (ui.view === 'home' || ui.view === 'joinInvite')" class="banner info-banner restore-offer" role="status">
+      <span>Sesión guardada: sala {{ ui.restoreOffer.roomCode }} como {{ ui.restoreOffer.alias }}.</span>
       <span class="tab-conflict-actions">
-        <button class="link-btn" @click="resumeOfferedSession">Reanudar</button>
-        <button class="link-btn" @click="discardOfferedSession">Empezar de cero</button>
+        <button class="link-btn" @click="ui.resumeOfferedSession">Reanudar</button>
+        <button class="link-btn" @click="ui.discardOfferedSession">Empezar de cero</button>
       </span>
     </div>
-    <div v-if="showTabConflict" class="banner warn-banner tab-conflict" role="status">
-      <span>{{ tabConflictText(tabConflictAlias ?? me?.alias ?? null, tabState.replaced) }}</span>
+    <div v-if="ui.showTabConflict" class="banner warn-banner tab-conflict" role="status">
+      <span>{{ tabConflictText(ui.tabConflictAlias ?? ui.me?.alias ?? null, ui.tabState.replaced) }}</span>
       <span class="tab-conflict-actions">
-        <button class="link-btn" @click="useThisTab">Usar esta pestaña</button>
-        <button class="link-btn" @click="enterAsAnotherIdentity">Entrar como otro</button>
+        <button class="link-btn" @click="ui.useThisTab">Usar esta pestaña</button>
+        <button class="link-btn" @click="ui.enterAsAnotherIdentity">Entrar como otro</button>
       </span>
     </div>
 
-    <!-- HOME -->
-    <main v-if="view === 'admin'" class="screen admin">
-      <button class="back" @click="goHome">← Volver al juego</button>
-      <StudioAdmin />
-    </main>
-    <main v-else-if="view === 'home'" class="screen home">
-      <section class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Juego de cartas para gente maravillosa y cuestionable</p>
-          <h1 class="display hero-title">Tus amigos tienen <span class="acid">la respuesta.</span><br />Tú tienes <span class="pink">el problema.</span></h1>
-          <p class="lede">Crea una sala, comparte el código y jugad en tiempo real: responded, votad en anónimo y que gane la peor idea.</p>
-          <div class="hero-actions">
-            <button class="cta full-mobile" @click="goCreate">Crear partida</button>
-            <button class="cta ghost full-mobile" @click="goDemo">Probar una ronda (demo)</button>
-            <div class="join-card">
-              <p class="join-title">¿Tienes código?</p>
-              <label class="field compact-field" for="join-room-code">
-                <span>Código de sala</span>
-                <input id="join-room-code" v-model="form.code" class="input code-input-full" placeholder="Ej: K7M2PQ" maxlength="10" autocomplete="off" />
-              </label>
-              <label class="field compact-field" for="join-alias">
-                <span>Tu alias</span>
-                <input id="join-alias" v-model="form.alias" class="input" placeholder="Ej: La Tía del Tupper" maxlength="16" />
-              </label>
-              <label class="check small-check" for="join-adult-accepted">
-                <input id="join-adult-accepted" type="checkbox" v-model="joinAdultAccepted" />
-                <span>Acepto el aviso de contenido +18 (solo necesario en salas Adulto).</span>
-              </label>
-              <button class="cta ghost full-mobile" :disabled="loading || !form.code.trim() || !form.alias.trim() || (joinFromInvite && inviteRoomMode !== 'familiar' && inviteRoomMode !== 'chaos' && !joinAdultAccepted)" @click="joinRoom()">Unirse a la partida</button>
-            </div>
-          </div>
-        </div>
-        <div class="hero-cards" aria-hidden="true">
-          <span class="glow glow-a"></span>
-          <span class="glow glow-b"></span>
-          <span class="spark spark-a">✦</span>
-          <span class="spark spark-b">✦</span>
-          <BrandLogo class="hero-logo" />
-          <div class="float-card question-float">
-            <span class="card-label">PREGUNTA</span>
-            <p>¿Qué hay en la nevera a las 3 de la mañana?</p>
-          </div>
-          <div class="float-card answer-float a1">
-            <span class="card-label dark">RESPUESTA</span>
-            <p>Un tupper misterioso del fondo de la nevera.</p>
-          </div>
-          <div class="vote-float">👍 5 votos</div>
-          <div class="sticker">2-10 jugadores</div>
-          <div class="sticker sticker2">en tiempo real</div>
-        </div>
-      </section>
+       <HomeScreen v-if="ui.view === 'admin' || ui.view === 'home'" :ui="ui" />
+    <JoinScreen v-else-if="ui.view === 'joinInvite' || ui.view === 'join'" :ui="ui" />
+    <CreateScreen v-else-if="ui.view === 'create'" :ui="ui" />
+    <LobbyScreen v-else-if="ui.view === 'lobby' && ui.room" :ui="ui" />
+    <GameScreen v-else-if="ui.view === 'game' && ui.room" :ui="ui" />
 
-      <div class="ticker" aria-hidden="true">
-        <div class="ticker-track">
-          <span>RESPONDE</span><i>✦</i><span class="t-pink">VOTA</span><i>✦</i><span>GANA</span><i>✦</i><span class="t-violet">PIERDE CON ESTILO</span><i>✦</i>
-          <span>RESPONDE</span><i>✦</i><span class="t-pink">VOTA</span><i>✦</i><span>GANA</span><i>✦</i><span class="t-violet">PIERDE CON ESTILO</span><i>✦</i>
-        </div>
-      </div>
-
-      <section class="demo">
-        <div class="section-title">
-          <p class="eyebrow">Así se juega</p>
-          <h2 class="display small">Una ronda. <span class="acid">Cuatro pasos.</span> Cero vergüenza.</h2>
-          <p class="lede">Esto es lo que pasa entre que alguien lee la pregunta y alguien pierde amigos.</p>
-        </div>
-        <div class="demo-grid">
-          <article class="demo-scene">
-            <span class="scene-tag">01 · Pregunta</span>
-            <div class="scene-card scene-q">
-              <span class="card-label">PREGUNTA</span>
-              <p>¿Qué hay en la nevera a las 3 de la mañana?</p>
-            </div>
-            <p class="scene-cap">Alguien lee la pregunta en alto. El reloj no espera.</p>
-          </article>
-          <article class="demo-scene">
-            <span class="scene-tag">02 · Respuestas</span>
-            <div class="scene-stack">
-              <div class="mini-card mc-a">Un tupper misterioso.</div>
-              <div class="mini-card mc-b">La última cerveza.</div>
-              <div class="mini-card mc-c">Queso con fecha sospechosa.</div>
-            </div>
-            <p class="scene-cap">Cada jugador responde: carta del mazo o su propia barbaridad.</p>
-          </article>
-          <article class="demo-scene">
-            <span class="scene-tag">03 · Votación</span>
-            <div class="scene-votes">
-              <div class="vote-row"><span>Un tupper misterioso.</span><strong>5</strong></div>
-              <div class="vote-row"><span>La última cerveza.</span><strong>2</strong></div>
-              <div class="vote-row"><span>Queso con fecha sospechosa.</span><strong>3</strong></div>
-              <span class="anon-chip">Voto anónimo</span>
-            </div>
-            <p class="scene-cap">Todos votan en anónimo. Puedes votarte a ti mismo; lo que no vale es votar dos veces.</p>
-          </article>
-          <article class="demo-scene">
-            <span class="scene-tag">04 · Ganadora</span>
-            <div class="scene-card scene-win">
-              <span class="win-badge">+3</span>
-              <p>“Un tupper misterioso.”</p>
-              <span class="win-sub">La peor idea gana</span>
-            </div>
-            <p class="scene-cap">La más votada se lleva los puntos y la vergüenza ajena.</p>
-          </article>
-        </div>
-      </section>
-
-      <section class="modes">
-        <div class="section-title">
-          <p class="eyebrow">Tres formas de liar</p>
-          <h2 class="display small">Elige tu <span class="pink">nivel de caos.</span></h2>
-        </div>
-        <div class="mode-showcase">
-          <button type="button" class="mode-block familiar" @click="goCreateMode('familiar')">
-            <span class="mode-emoji" aria-hidden="true">🧸</span>
-            <strong class="mode-name">Familiar</strong>
-            <span class="mode-desc">Absurdo para todos los públicos.</span>
-            <span class="mode-pick" aria-hidden="true">Elige →</span>
-          </button>
-          <button type="button" class="mode-block adult" @click="goCreateMode('adult')">
-            <span class="mode-emoji" aria-hidden="true">🔞</span>
-            <strong class="mode-name">Adulto +18</strong>
-            <span class="mode-desc">Humor picante. Solo mayores.</span>
-            <span class="mode-pick" aria-hidden="true">Elige →</span>
-          </button>
-          <button type="button" class="mode-block chaos" @click="goCreateMode('chaos')">
-            <span class="mode-emoji" aria-hidden="true">🌀</span>
-            <strong class="mode-name">Caos</strong>
-            <span class="mode-desc">Reglas raras, risas peores.</span>
-            <span class="mode-pick" aria-hidden="true">Elige →</span>
-          </button>
-        </div>
-      </section>
-
-      <section class="why">
-        <div class="section-title">
-          <p class="eyebrow">Por qué engancha</p>
-          <h2 class="display small">Lo que lo hace <span class="acid">distinto.</span></h2>
-        </div>
-        <div class="why-grid">
-          <div class="why-item"><strong>Voto anónimo</strong><p>Nadie sabe quién votó qué. Mejor así.</p></div>
-          <div class="why-item"><strong>Sin registro</strong><p>Código de sala y alias. Nada más.</p></div>
-          <div class="why-item"><strong>En tiempo real</strong><p>Todo el mundo juega a la vez.</p></div>
-          <div class="why-item"><strong>2–10 jugadores</strong><p>Cuanto más grande la mesa, peor la idea ganadora.</p></div>
-          <div class="why-item"><strong>Que gane la peor idea</strong><p>Responder es obligatorio; tener vergüenza, no.</p></div>
-          <div class="why-item"><strong>+18 cuando toca</strong><p>Solo en salas Adulto y con aviso aceptado.</p></div>
-        </div>
-      </section>
-
-      <section class="final-cta">
-        <p class="eyebrow">Última llamada</p>
-        <h2 class="display">¿A qué esperas para <span class="acid">liarla?</span></h2>
-        <p class="lede">Crea la sala, pasa el código y que tus amigos se retraten.</p>
-        <button class="cta big-cta" @click="goCreate">Crear partida</button>
-      </section>
-    </main>
-
-    <!-- JOIN INVITE (direct link) -->
-    <main v-else-if="view === 'joinInvite'" class="screen join-invite">
-      <button class="back" @click="leaveJoinInvite()">← Volver</button>
-      <div class="join-invite-shell">
-        <p class="eyebrow">Invitación a la mesa</p>
-        <h1 class="display join-invite-title">Entra a la <span class="acid">sala.</span></h1>
-        <p v-if="inviteModeLabel" class="muted-note join-invite-mode">Modo {{ inviteModeLabel }}</p>
-        <div class="panel join-invite-panel">
-          <label class="field compact-field" for="join-invite-code">
-            <span>Código de sala</span>
-            <input id="join-invite-code" :value="form.code.toUpperCase()" class="input code-input-full" readonly autocomplete="off" />
-          </label>
-          <label class="field compact-field" for="join-invite-alias">
-            <span>Tu alias</span>
-            <input id="join-invite-alias" v-model="form.alias" class="input" placeholder="Ej: La Tía del Tupper" maxlength="16" autocomplete="nickname" @keyup.enter="!joinInviteDisabled && joinRoom()" />
-          </label>
-          <label v-if="inviteRoomMode === 'adult'" class="check small-check" for="join-invite-adult">
-            <input id="join-invite-adult" type="checkbox" v-model="joinAdultAccepted" />
-            <span>Acepto el aviso de contenido +18 (necesario en salas Adulto).</span>
-          </label>
-          <p v-else class="muted-note join-invite-note">Sin registro: solo tu alias y a jugar.</p>
-          <button class="cta big full-mobile" :disabled="joinInviteDisabled" @click="joinRoom()">Unirse a la partida</button>
-        </div>
-      </div>
-    </main>
-
-    <!-- CREATE -->
-    <main v-else-if="view === 'create'" class="screen create">
-      <button class="back" @click="goHome">← Volver</button>
-      <div class="section-head narrow">
-        <p class="eyebrow">Nueva partida</p>
-        <h1 class="display">Monta la <span class="acid">mesa.</span></h1>
-      </div>
-      <div class="create-layout">
-        <div class="panel">
-          <label class="field" for="create-alias">
-            <span>Tu alias (anfitrión)</span>
-            <input id="create-alias" v-model="form.alias" class="input" maxlength="16" placeholder="Ej: La Tía del Tupper" />
-          </label>
-          <div class="field">
-            <span>Modo de juego</span>
-            <div class="mode-cards">
-              <button class="mode-card" :class="{ selected: createMode === 'familiar' }" @click="createMode = 'familiar'">
-                <span class="mode-emoji">🧸</span><strong>Familiar</strong><small>Absurdo para todos los públicos.</small>
-              </button>
-              <button class="mode-card adult" :class="{ selected: createMode === 'adult' }" @click="createMode = 'adult'">
-                <span class="mode-emoji">🔞</span><strong>Adulto +18</strong><small>Humor picante. Solo mayores.</small>
-              </button>
-              <button class="mode-card chaos" :class="{ selected: createMode === 'chaos' }" @click="createMode = 'chaos'">
-                <span class="mode-emoji">🌀</span><strong>Caos</strong><small>Reglas raras, risas peores.</small>
-              </button>
-            </div>
-          </div>
-          <div v-if="createMode === 'adult'" class="adult-warning">
-            <strong>🔞 Modo Adulto (+18)</strong>
-            <p>Solo para personas mayores de 18 años. Cada participante deberá aceptar el aviso antes de jugar.</p>
-            <label class="check" for="create-adult-confirmed"><input id="create-adult-confirmed" type="checkbox" v-model="createAdultConfirmed" /> <span>Confirmo que esta partida es para mayores de 18.</span></label>
-          </div>
-          <div class="sliders">
-            <p class="muted-note deck-hint" v-if="deckForMode">Mazo {{ { familiar: 'Familiar', adult: 'Adulto', chaos: 'Caos' }[createMode] }}: {{ deckForMode.questions }} unidades publicadas. Los límites se ajustan a lo que el mazo puede ofrecer.</p>
-            <p class="muted-note deck-hint" v-else-if="bootPhase === 'failed'">No se pudo cargar el tamaño del mazo (sin conexión con el servidor). Se reintentará automáticamente. <button class="link-btn" type="button" @click="retryConnection">Reintentar ahora</button></p>
-            <p class="muted-note deck-hint" v-else-if="bootPhase === 'waking' || bootPhase === 'connecting'">Despertando el servidor para cargar el mazo…</p>
-            <p class="muted-note deck-hint" v-else>Cargando tamaño del mazo…</p>
-            <p v-if="deckForMode && deckForMode.questions === 0" class="muted-note deck-hint">⚠️ Sin unidades publicadas para este modo: publica desde Content Studio antes de jugar.</p>
-            <label class="field" for="create-max-players">
-              <div class="field-row"><span>Máx. jugadores</span><strong class="value">{{ form.maxPlayers }}</strong></div>
-              <input id="create-max-players" type="range" min="2" max="10" v-model.number="form.maxPlayers" class="range" />
-            </label>
-            <label class="field" for="create-rounds">
-              <div class="field-row"><span>Rondas</span><strong class="value">{{ form.rounds }}</strong></div>
-              <input id="create-rounds" type="range" min="1" :max="maxRounds" v-model.number="form.rounds" class="range" />
-            </label>
-            <label class="field" for="create-answer-seconds">
-              <div class="field-row"><span>Tiempo para responder</span><strong class="value">{{ form.answerSeconds }}s</strong></div>
-              <input id="create-answer-seconds" type="range" min="15" max="90" step="5" v-model.number="form.answerSeconds" class="range" />
-            </label>
-            <label class="field" for="create-vote-seconds">
-              <div class="field-row"><span>Tiempo para votar</span><strong class="value">{{ form.voteSeconds }}s</strong></div>
-              <input id="create-vote-seconds" type="range" min="10" max="45" step="5" v-model.number="form.voteSeconds" class="range" />
-            </label>
-          </div>
-          <button class="cta big full-mobile" :disabled="loading || !form.alias.trim()" @click="createRoom">
-            {{ loading ? 'Creando sala…' : 'Crear sala' }}
-          </button>
-        </div>
-      </div>
-    </main>
-
-    <!-- JOIN (confirm step) -->
-    <main v-else-if="view === 'join'" class="screen create">
-      <button class="back" @click="cancelJoin()">← Volver</button>
-      <div class="section-head narrow">
-        <p class="eyebrow">Unirse</p>
-        <h1 class="display">Entrando…</h1>
-        <p class="lede">Conectando con la sala {{ form.code.toUpperCase() }}.</p>
-      </div>
-      <div class="panel"><p class="muted-note">Si la sala es de modo Adulto, tu aceptación +18 ya viaja con la solicitud.</p>
-        <button class="cta ghost" @click="cancelJoin()">Cancelar</button>
-      </div>
-    </main>
-
-    <!-- LOBBY -->
-    <main v-else-if="view === 'lobby' && room" class="screen lobby">
-      <div class="lobby-layout">
-        <div class="lobby-main">
-          <div class="lobby-head">
-            <p class="eyebrow">Sala lista para el desastre</p>
-            <h1 class="display">La mesa.</h1>
-            <p class="lede">Comparte el código. Cuando haya al menos 2 personas, {{ isHost ? 'pulsa empezar' : 'el anfitrión puede empezar' }}.</p>
-          </div>
-          <div v-if="room.config.mode === 'adult'" class="adult-warning">
-            <strong>🔞 Sala Adulto (+18)</strong>
-            <p>Contenido para mayores de 18. Tu aceptación queda registrada al entrar.</p>
-            <button v-if="me && !room.players.find((p) => p.id === me!.playerId)?.adultAccepted" class="cta ghost" @click="acceptAdultInLobby">Aceptar aviso +18</button>
-          </div>
-          <div class="panel players-panel">
-            <div class="panel-head">
-              <h2>Jugadores <span class="count">{{ connectedPlayers.length }}/{{ room.config.maxPlayers }}</span></h2>
-              <span class="live-dot">en vivo</span>
-            </div>
-            <div class="players">
-              <div v-for="p in room.players" :key="p.id" class="player-row" :class="{ offline: p.connectionStatus !== 'connected', you: p.id === me?.playerId }">
-                <div class="avatar">{{ p.alias.slice(0, 2).toUpperCase() }}</div>
-                <div class="player-meta">
-                  <strong>{{ p.alias }} <span v-if="p.id === me?.playerId" class="you-tag">(tú)</span></strong>
-                  <small>{{ p.connectionStatus === 'connected' ? 'En la sala' : 'Reconectando…' }}</small>
-                </div>
-                <div class="player-tags">
-                  <span v-if="p.isHost" class="tag host">ANFITRIÓN</span>
-                  <span v-if="room.config.mode === 'adult'" class="tag" :class="p.adultAccepted ? 'on' : 'off'">{{ p.adultAccepted ? '+18 ✓' : '+18 …' }}</span>
-                  <span class="tag" :class="p.connectionStatus === 'connected' ? 'on' : 'off'">{{ p.connectionStatus === 'connected' ? 'ONLINE' : 'OFF' }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="panel side-panel" :class="{ editing: editingConfig }">
-            <p class="eyebrow">Reglas de esta partida</p>
-          <template v-if="!editingConfig">
-          <div class="rules">
-            <div class="rule"><span>{{ room.config.mode === 'adult' ? '🔞' : room.config.mode === 'chaos' ? '🌀' : '🧸' }}</span><div><strong>Modo {{ modeLabel }}</strong></div></div>
-            <div class="rule"><span>🎯</span><div><strong>{{ room.config.rounds }} rondas · respuestas de la unidad</strong></div></div>
-            <div class="rule"><span>⏱️</span><div><strong>{{ room.config.answerSeconds }}s / {{ room.config.voteSeconds }}s</strong><small>Responder / votar.</small></div></div>
-            <div class="rule"><span>🏁</span><div><strong>{{ room.config.resultsSeconds }}s</strong><small>Resultados.</small></div></div>
-            <div class="rule"><span>🕶️</span><div><strong>Voto anónimo</strong><small>Puedes votarte a ti mismo en mesas de 2. Un voto por jugador: sin duplicados.</small></div></div>
-          </div>
-          </template>
-          <template v-else>
-          <div class="field">
-            <span>Modo de juego</span>
-            <div class="mode-cards">
-              <button class="mode-card" :class="{ selected: configDraft.mode === 'familiar' }" :disabled="savingConfig" @click="setDraftMode('familiar')"><span class="mode-emoji">🧸</span><strong>Familiar</strong></button>
-              <button class="mode-card adult" :class="{ selected: configDraft.mode === 'adult' }" :disabled="savingConfig" @click="setDraftMode('adult')"><span class="mode-emoji">🔞</span><strong>Adulto +18</strong></button>
-              <button class="mode-card chaos" :class="{ selected: configDraft.mode === 'chaos' }" :disabled="savingConfig" @click="setDraftMode('chaos')"><span class="mode-emoji">🌀</span><strong>Caos</strong></button>
-            </div>
-          </div>
-          <div v-if="configDraft.mode === 'adult'" class="adult-warning">
-            <strong>🔞 Modo Adulto (+18)</strong>
-            <p>Solo para mayores de 18. Cada participante deberá aceptar el aviso.</p>
-            <label class="check" for="config-adult-confirmed"><input id="config-adult-confirmed" type="checkbox" v-model="configDraft.adultHostConfirmed" :disabled="savingConfig" /> <span>Confirmo que esta partida es para mayores de 18.</span></label>
-          </div>
-          <p class="muted-note deck-hint" v-if="deckForDraftMode">Mazo {{ { familiar: 'Familiar', adult: 'Adulto', chaos: 'Caos' }[configDraft.mode] }}: {{ deckForDraftMode.questions }} unidades publicadas.</p>
-          <label class="field" for="config-max-players">
-            <div class="field-row"><span>Máx. jugadores</span><strong class="value">{{ configDraft.maxPlayers }}</strong></div>
-            <input id="config-max-players" type="range" min="2" max="10" v-model.number="configDraft.maxPlayers" class="range" :disabled="savingConfig" />
-          </label>
-          <label class="field" for="config-rounds">
-            <div class="field-row"><span>Rondas</span><strong class="value">{{ configDraft.rounds }}</strong></div>
-            <input id="config-rounds" type="range" min="1" :max="draftMaxRounds" v-model.number="configDraft.rounds" class="range" :disabled="savingConfig" />
-          </label>
-          <label class="field" for="config-answer-seconds">
-            <div class="field-row"><span>Tiempo para responder</span><strong class="value">{{ configDraft.answerSeconds }}s</strong></div>
-            <input id="config-answer-seconds" type="range" min="15" max="90" step="5" v-model.number="configDraft.answerSeconds" class="range" :disabled="savingConfig" />
-          </label>
-          <label class="field" for="config-vote-seconds">
-            <div class="field-row"><span>Tiempo para votar</span><strong class="value">{{ configDraft.voteSeconds }}s</strong></div>
-            <input id="config-vote-seconds" type="range" min="10" max="45" step="5" v-model.number="configDraft.voteSeconds" class="range" :disabled="savingConfig" />
-          </label>
-          <label class="field" for="config-results-seconds">
-            <div class="field-row"><span>Tiempo de resultados</span><strong class="value">{{ configDraft.resultsSeconds }}s</strong></div>
-            <input id="config-results-seconds" type="range" min="3" max="30" v-model.number="configDraft.resultsSeconds" class="range" :disabled="savingConfig" />
-          </label>
-          <div class="lobby-cta-wrap">
-            <button class="cta big full-mobile" :disabled="savingConfig" @click="saveConfig">{{ savingConfig ? 'Guardando…' : 'Guardar cambios' }}</button>
-            <button class="cta ghost full-mobile" :disabled="savingConfig" @click="cancelEditConfig">Cancelar</button>
-          </div>
-          </template>
-          <div class="lobby-cta-wrap">
-            <button v-if="isHost && !editingConfig && room.status === 'waiting'" class="cta ghost full-mobile" :disabled="actionLoading || hostAction.status === 'sending'" @click="startEditConfig">Editar configuración</button>
-            <button v-if="isHost" class="cta big full-mobile" :disabled="hostAction.status === 'sending' || savingConfig || connectedPlayers.length < 2" @click="startMatch">
-              {{ connectedPlayers.length < 2 ? 'Faltan jugadores (mín. 2)' : hostAction.status === 'sending' ? 'Empezando…' : 'Empezar partida' }}
-            </button>
-            <p v-else class="muted-note">Esperando a que el anfitrión inicie la partida…</p>
-            <p v-if="isHost && hostAction.status === 'unknown'" class="muted-note submit-note">
-              No hemos recibido confirmación del servidor.
-              <button class="link-btn" @click="refreshMatch">Comprobar estado</button>
-            </p>
-            <button class="cta ghost big full-mobile" @click="leave.request">Salir de la sala</button>
-          </div>
-          </div>
-        </div>
-        <div class="code-box">
-          <span class="code-label">CÓDIGO DE SALA</span>
-          <div class="code-row">
-            <strong class="code">{{ room.code }}</strong>
-            <button class="copy-btn" @click="copyCode">Copiar</button>
-          </div>
-          <div class="invite-block">
-            <span class="code-label">INVITA A LA MESA</span>
-            <p class="code-hint">Pásalo y que entren sin registro.</p>
-            <div class="share-actions">
-              <button class="cta share-btn" @click="shareInvite">{{ canNativeShare ? 'Compartir sala' : 'Compartir enlace' }}</button>
-              <a class="cta ghost share-btn" :href="whatsappUrl" target="_blank" rel="noopener noreferrer">WhatsApp</a>
-              <button class="copy-btn" @click="copyInviteLink">Copiar enlace</button>
-            </div>
-            <div class="invite-row">
-              <code class="invite-url" data-testid="invite-link">{{ inviteUrl }}</code>
-            </div>
-            <div v-if="qrDataUrl" class="qr-block">
-              <img :src="qrDataUrl" width="180" height="180" alt="QR para unirse a la sala" class="qr-img" />
-              <p class="code-hint">Escanéalo y entra directo a esta sala.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </main>
-
-    <!-- GAME -->
-    <main v-else-if="view === 'game' && room && !match" class="screen round">
-      <div class="section-head narrow center compact-head">
-        <h1 class="display small">Recuperando <span class="pink">la mesa…</span></h1>
-        <p class="lede">Sincronizando el estado de la partida con el servidor.</p>
-        <button class="cta ghost big full-mobile" @click="leave.request">Volver al inicio</button>
-      </div>
-    </main>
-    <main v-else-if="view === 'game' && room && match" class="screen round">
-      <div class="phase-top compact-top">
-        <div class="phase-meta">
-          <span class="pill">RONDA {{ match.currentRoundIndex + 1 }}/{{ match.config.rounds }}</span>
-          <span class="pill mode-pill-sm">{{ modeLabel }}</span>
-          <span v-if="match.status === 'finished'" class="pill">FINAL</span>
-        </div>
-        <div v-if="phase === 'collecting_responses'" class="timer">
-          <span class="timer-label">RESPONDE</span>
-          <strong>{{ formatCountdown(responseRemainingMs, match.config.answerSeconds) }}</strong>
-        </div>
-        <div v-else-if="phase === 'voting'" class="timer urgent">
-          <span class="timer-label">VOTA</span>
-          <strong>{{ formatCountdown(voteRemainingMs, match.config.voteSeconds) }}</strong>
-        </div>
-        <div v-else-if="phase === 'results' && resultsTimerText(resultsRemainingMs, match.config.resultsSeconds) !== null" class="timer done">
-          <span class="timer-label">{{ isFinalRound ? 'FINAL' : 'SIGUIENTE' }}</span>
-          <strong>{{ resultsTimerText(resultsRemainingMs, match.config.resultsSeconds) }}</strong>
-        </div>
-        <div v-else class="timer done"><span class="timer-label">FASE</span><strong>…</strong></div>
-      </div>
-
-      <!-- FINISHED -->
-      <template v-if="match.status === 'finished'">
-        <div class="winner-stage final-stage">
-          <p class="eyebrow">Partida terminada</p>
-          <h1 class="display winner-title">🏆 {{ finalTitle }}</h1>
-          <p class="lede">
-            {{ finalChampions.length > 1 ? 'Empate en lo más alto. Precioso.' : 'Se lleva la corona del caos.' }}
-            {{ finalChampions[0]?.score }} puntos.
-          </p>
-        </div>
-
-        <div class="panel leaderboard final-standings">
-          <div class="panel-head">
-            <h2>Clasificación final</h2>
-            <span v-if="finalStandings.some((p) => p.tied)" class="muted-note">Los empates comparten posición.</span>
-          </div>
-          <div class="score-list">
-            <div v-for="p in finalStandings" :key="p.playerId" class="score-row" :class="{ top: p.position === 1, you: p.you }">
-              <span class="rank">#{{ p.position }}</span>
-              <strong class="score-name">{{ p.alias }} <span v-if="p.you" class="you-tag">(tú)</span> <span v-if="p.tied" class="tie-badge">empate</span></strong>
-              <span class="score-pts">{{ p.score }} pts</span>
-            </div>
-          </div>
-        </div>
-
-        <details v-if="finalRounds.length" class="panel rounds-summary">
-          <summary>
-            <span>Respuestas destacadas</span>
-            <span class="muted-note">{{ finalRounds.length }} ronda{{ finalRounds.length === 1 ? '' : 's' }} · toca para ver</span>
-          </summary>
-          <ul class="summary-rounds">
-            <li v-for="r in finalRounds" :key="r.roundIndex" class="summary-round">
-              <span class="summary-round-n">R{{ r.roundIndex + 1 }}</span>
-              <div class="summary-round-body">
-                <p class="summary-question">{{ r.questionText }}</p>
-                <p v-for="w in r.winningAnswers" :key="w.anonymousId" class="summary-answer">
-                  «{{ w.text }}» <span class="summary-votes">{{ votesLabel(w.votes) }}</span>
-                </p>
-                <span v-if="roundHasTie(r)" class="tie-badge">empate en votos</span>
-              </div>
-            </li>
-          </ul>
-        </details>
-
-        <div class="action-row final-actions">
-          <template v-if="isHost">
-            <button class="cta big full-mobile" :disabled="hostAction.status === 'sending'" @click="requestRematch">{{ hostAction.status === 'sending' ? 'Empezando…' : 'Jugar revancha' }}</button>
-            <p v-if="hostAction.status === 'unknown'" class="muted-note submit-note">
-              No hemos recibido confirmación del servidor.
-              <button class="link-btn" @click="refreshMatch">Comprobar estado</button>
-            </p>
-            <p class="muted-note">Tú decides cuándo: la revancha mantiene la configuración y el modo actuales.</p>
-          </template>
-          <p v-else class="muted-note waiting-host">Esperando a que el anfitrión inicie la revancha…</p>
-          <button class="cta ghost big full-mobile" @click="shareResultImage">Compartir resultado</button>
-          <button class="cta ghost big full-mobile" @click="leave.request">Volver al inicio</button>
-        </div>
-      </template>
-
-      <!-- RESPOND -->
-      <template v-else-if="round && (phase === 'collecting_responses' || phase === 'responses_closed')">
-        <div class="question-stage">
-          <div class="question-card">
-            <span class="card-label">PREGUNTA</span>
-            <p class="question-text">{{ round.question.text }}</p>
-            <div class="question-foot">
-              <span v-if="round.allowFreeText">Elige una respuesta o escribe la tuya</span>
-              <span v-else>Elige una respuesta</span>
-              <span class="answers-count">{{ round.submittedPlayerIds.length }}/{{ round.eligiblePlayerIds.length }} listas</span>
-            </div>
-          </div>
-        </div>
-        <section v-if="!iSubmitted" class="answer-area">
-          <div class="area-head row-head">
-            <div>
-              <h2>Tu jugada</h2>
-              <p v-if="phase === 'responses_closed'">Cerrando respuestas… prepárate para votar.</p>
-              <p v-else-if="round.allowFreeText">Elige una de las respuestas o escribe la tuya. Nadie sabrá cuál es tuya al votar.</p>
-              <p v-else>Elige una de las respuestas. Nadie sabrá cuál es tuya al votar.</p>
-            </div>
-            <span class="swipe-hint" aria-hidden="true">desliza →</span>
-          </div>
-          <div class="options">
-            <button v-for="(opt, i) in round.offeredAnswers" :key="opt.id" class="answer-card"
-              :class="{ selected: selectedAnswer === opt.id }"
-              :disabled="phase !== 'collecting_responses'"
-              @click="selectedAnswer = opt.id">
-              <div class="card-top-row">
-                <span class="card-label dark">RESPUESTA {{ i + 1 }}</span>
-                <span v-if="selectedAnswer === opt.id" class="pick-mark">ELEGIDA</span>
-              </div>
-              <p>{{ opt.text }}</p>
-            </button>
-          </div>
-          <p v-if="round.offeredAnswers.length === 0" class="muted-note">Esta pregunta no trae respuestas: usa texto libre o espera a la próxima ronda.</p>
-          <div v-if="round.allowFreeText" class="free-text">
-            <label class="field">
-              <span>O escribe la tuya</span>
-              <textarea v-model="freeText" class="input textarea" maxlength="280" placeholder="Escribe algo ingenioso… o terrible." :disabled="phase !== 'collecting_responses'" />
-              <small class="char-count">{{ freeText.trim().length }}/280</small>
-            </label>
-          </div>
-        </section>
-        <section v-else class="answer-area">
-          <p class="sent-msg">✅ Respuesta enviada. Ahora finge tranquilidad. ({{ round.submittedPlayerIds.length }}/{{ round.eligiblePlayerIds.length }})</p>
-        </section>
-        <p v-if="submissions.answer.status === 'unknown'" class="muted-note submit-note">
-          No hemos podido confirmar si se ha registrado.
-          <button class="link-btn" @click="refreshMatch">Comprobar estado</button>
-        </p>
-        <div class="sticky-action">
-          <div class="sticky-action-inner">
-            <div class="sticky-summary">
-              <span class="sticky-label">{{ iSubmitted ? 'Enviada' : 'Tu elección' }}</span>
-              <strong class="sticky-text">{{ submissions.answer.status === 'sending' ? 'Enviando tu respuesta…' : iSubmitted ? 'Esperando al resto…' : selectedAnswer ? (round.offeredAnswers.find((o) => o.id === selectedAnswer)?.text ?? '') : freeText.trim() ? 'Texto libre listo' : 'Toca una respuesta o escribe' }}</strong>
-            </div>
-            <button v-if="!iSubmitted" class="cta big action-btn" :disabled="!canSubmit || submissions.answer.status === 'sending'" @click="sendAnswer">{{ submissions.answer.status === 'sending' ? 'Enviando…' : submissions.answer.status === 'unknown' ? 'Reintentar envío' : 'Enviar respuesta' }}</button>
-          </div>
-        </div>
-      </template>
-
-      <!-- VOTING -->
-      <template v-else-if="round && (phase === 'voting' || phase === 'votes_closed')">
-        <div class="section-head narrow center compact-head">
-          <h1 class="display small">¿Cuál merece <span class="pink">la gloria?</span></h1>
-          <p v-if="round && selfVoteAllowed(activeVoterIds.length)" class="lede">Voto anónimo: nadie sabe quién escribió qué. Con 2 jugadores también puedes votar tu propia respuesta.</p>
-          <p v-else class="lede">Voto anónimo: nadie sabe quién escribió qué. Tu propia respuesta será rechazada por el servidor.</p>
-        </div>
-        <div class="pending-voters" aria-live="polite" data-testid="pending-voters">
-          <template v-if="pendingVotersList.length">
-            <span class="pending-label">Faltan por votar</span>
-            <ul class="pending-list">
-              <li v-for="p in pendingVotersList" :key="p.playerId" class="pending-chip" :class="{ offline: p.disconnected }">
-                {{ p.alias }}<span v-if="p.disconnected" class="pending-offline"> · Desconectado</span>
-              </li>
-            </ul>
-          </template>
-          <p v-else class="pending-done">Todos han votado</p>
-        </div>
-        <div class="vote-grid">
-          <button v-for="(ans, i) in round.revealedAnswers" :key="ans.anonymousId" class="vote-card"
-            :class="{ selected: votedId === ans.anonymousId, mine: myRevealedAnswerId === ans.anonymousId }"
-            :disabled="iVoted"
-            @click="!iVoted && (votedId = ans.anonymousId)">
-            <div class="vote-card-top">
-              <span class="card-label dark">RESPUESTA {{ String.fromCharCode(65 + i) }}</span>
-              <div class="vote-card-marks">
-                <span v-if="myRevealedAnswerId === ans.anonymousId" class="own-answer-mark">TU RESPUESTA</span>
-                <span v-if="voteMark(ans.anonymousId, votedId, iVoted)" class="pick-mark" :class="{ pending: !iVoted }">{{ voteMark(ans.anonymousId, votedId, iVoted) }}</span>
-              </div>
-            </div>
-            <p>{{ ans.text }}</p>
-            <div v-if="voteCountsVisible(phase)" class="vote-card-foot"><span class="vote-count">{{ votesLabel(round.voteCountsByAnonymousId[ans.anonymousId] ?? 0) }}</span></div>
-          </button>
-        </div>
-        <p v-if="round.revealedAnswers.length === 0" class="muted-note">Nadie respondió esta ronda. Pasamos a resultados…</p>
-        <p v-else-if="!voteCountsVisible(phase)" class="muted-note">Los votos se revelan al cerrar la votación.</p>
-        <p v-if="iSubmitted" class="muted-note">Tu respuesta está registrada.</p>
-        <p v-if="submissions.vote.status === 'unknown'" class="muted-note submit-note">
-          No hemos podido confirmar si se ha registrado.
-          <button class="link-btn" @click="refreshMatch">Comprobar estado</button>
-        </p>
-        <div class="sticky-action">
-          <div class="sticky-action-inner">
-            <div class="sticky-summary">
-              <span class="sticky-label"><strong>{{ voteProgress.voted }}/{{ voteProgress.total }}</strong> han votado</span>
-              <strong class="sticky-text" :class="{ 'self-vote-warning': isVotingOwnAnswer && !iVoted }">{{ submissions.vote.status === 'sending' ? 'Enviando tu voto…' : iVoted ? 'Tu voto está registrado' : isVotingOwnAnswer ? 'Te estás votando a ti mismo.' : votedId ? 'Voto listo para confirmar' : 'Elige una respuesta' }}</strong>
-            </div>
-            <button v-if="!iVoted" class="cta big action-btn" :disabled="!canConfirmVote(votedId, submissions.vote.status === 'sending', iVoted)" @click="sendVote">{{ submissions.vote.status === 'sending' ? 'Votando…' : submissions.vote.status === 'unknown' ? 'Reintentar voto' : votedId ? 'Confirmar voto' : 'Elige una respuesta' }}</button>
-          </div>
-        </div>
-      </template>
-
-      <!-- RESULTS -->
-      <template v-else-if="round && phase === 'results' && round.result">
-        <div class="winner-stage">
-          <p class="eyebrow">La más votada · ronda {{ match.currentRoundIndex + 1 }}</p>
-          <h1 class="display winner-title" v-if="roundWinners.length"><span class="acid">Punto para</span> {{ joinNames(roundWinners.map((w) => w.alias)) }}</h1>
-          <h1 class="display winner-title" v-else><span class="acid">Nadie</span> se la lleva</h1>
-          <div class="winner-card-wrap">
-            <div class="confetti" aria-hidden="true">
-              <span v-for="n in 12" :key="n" class="confetti-piece" :style="{ left: (n * 8) + '%', animationDelay: (n * 0.08) + 's', background: ['#D7FF5F', '#FF5CA8', '#7A5CFF', '#FFB020', '#4BE3C2'][n % 5] }"></span>
-            </div>
-            <div v-for="w in winningTexts" :key="w.anonymousId" class="winner-card">
-              <span class="card-label">RESPUESTA GANADORA · {{ votesLabel(w.votes) }}</span>
-              <p>{{ w.text }}</p>
-            </div>
-          </div>
-          <div class="winner-meta-row">
-            <span v-for="w in roundWinners" :key="w.playerId" class="points-badge">+{{ w.points }} · {{ w.alias }}<span v-if="w.you" class="you-tag"> (tú)</span></span>
-          </div>
-        </div>
-        <div class="results-bottom">
-          <div v-if="showRating" class="panel rate-panel">
-            <div class="panel-head">
-              <h2>¿Te ha gustado esta pregunta?</h2>
-              <span v-if="resultsTimerText(resultsRemainingMs, match.config.resultsSeconds) !== null" class="muted-note rate-countdown">{{ resultsTimerText(resultsRemainingMs, match.config.resultsSeconds) }}</span>
-            </div>
-            <p class="muted-note rate-hint">Puedes valorarla hasta que pase a la siguiente ronda.</p>
-            <div class="rate-row">
-              <button class="rate-btn" :class="{ picked: myRating === 'up' }" :disabled="ratingAction.status === 'sending'" @click="sendRating('up')">👍 Me ha gustado</button>
-              <button class="rate-btn" :class="{ picked: myRating === 'down' }" :disabled="ratingAction.status === 'sending'" @click="sendRating('down')">👎 No me ha gustado</button>
-            </div>
-            <p v-if="myRating" class="muted-note">Tu valoración: {{ myRating === 'up' ? '👍' : '👎' }} — puedes cambiarla hasta la siguiente ronda.</p>
-            <p v-if="ratingAction.status === 'unknown'" class="muted-note submit-note">
-              No hemos podido confirmar tu valoración.
-              <button class="link-btn" @click="queryMyRating">Comprobar valoración</button>
-            </p>
-          </div>
-          <div class="panel leaderboard">
-            <div class="panel-head"><h2>Clasificación</h2><span class="muted-note">Ronda {{ match.currentRoundIndex + 1 }} de {{ match.config.rounds }}</span></div>
-            <div class="score-list">
-              <div v-for="p in leaderboard" :key="p.playerId" class="score-row" :class="{ top: p.position === 1, you: p.you }">
-                <span class="rank">#{{ p.position }}</span>
-                <div class="score-name-wrap">
-                  <strong class="score-name">{{ p.alias }} <span v-if="p.you" class="you-tag">(tú)</span> <span v-if="p.tied" class="tie-badge">empate</span></strong>
-                  <div class="score-bar-wrap"><div class="score-bar" :style="{ width: Math.max(8, p.score * 10) + '%' }"></div></div>
-                </div>
-                <span class="score-pts">{{ p.score }}</span>
-              </div>
-            </div>
-          </div>
-          <div v-if="tally.length" class="panel tally-panel">
-            <div class="panel-head"><h2>Recuento de votos</h2><span class="muted-note">{{ votesLabel(tallyTotalVotes) }} en total</span></div>
-            <div class="tally-list">
-              <div v-for="row in tally" :key="row.anonymousId" class="tally-row" :class="{ top: row.winner }">
-                <span class="tally-letter">{{ row.letter }}</span>
-                <div class="tally-body">
-                  <p class="tally-text">{{ row.text }}</p>
-                  <div class="tally-bar-wrap"><div class="tally-bar" :style="{ width: Math.max(4, row.share) + '%' }"></div></div>
-                </div>
-                <span class="tally-votes">{{ votesLabel(row.votes) }}</span>
-              </div>
-            </div>
-            <p v-if="tallyTotalVotes === 0" class="muted-note">Nadie votó esta ronda.</p>
-          </div>
-          <div class="panel next-panel">
-            <p class="eyebrow">Siguiente</p>
-            <h3>{{ match.currentRoundIndex + 1 >= match.config.rounds ? 'Final de la partida' : `Ronda ${match.currentRoundIndex + 2} de ${match.config.rounds}` }}</h3>
-            <p class="muted-note">{{ resultsNextText(resultsRemainingMs, isFinalRound) }}</p>
-          </div>
-        </div>
-      </template>
-    </main>
-
-    <footer class="footer">
-      <span>Caos en la Mesa · {{ room ? `sala ${room.code} · ${modeLabel}` : 'salas privadas en tiempo real' }}</span>
+<footer class="footer">
+      <span>Caos en la Mesa · {{ ui.room ? `sala ${ui.room.code} · ${ui.modeLabel}` : 'salas privadas en tiempo real' }}</span>
       <nav class="footer-links" aria-label="Legal, privacidad y contacto">
-        <button type="button" class="footer-link" @click="legalDoc = 'privacy'">Privacidad</button>
-        <button type="button" class="footer-link" @click="legalDoc = 'terms'">Términos</button>
-        <button type="button" class="footer-link" @click="legalDoc = 'contact'">Contacto</button>
-        <button type="button" class="footer-link" @click="legalDoc = 'adult'">+18</button>
+        <button type="button" class="footer-link" @click="ui.legalDoc = 'privacy'">Privacidad</button>
+        <button type="button" class="footer-link" @click="ui.legalDoc = 'terms'">Términos</button>
+        <button type="button" class="footer-link" @click="ui.legalDoc = 'contact'">Contacto</button>
+        <button type="button" class="footer-link" @click="ui.legalDoc = 'adult'">+18</button>
       </nav>
-      <button class="navpill subtle-pill" @click="leave.request">Inicio</button>
+      <button class="navpill subtle-pill" @click="ui.leave.request">Inicio</button>
     </footer>
 
-    <div v-if="leaveOpen" class="modal-backdrop">
+    <div v-if="ui.leaveOpen" class="modal-backdrop">
       <div
         class="modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="leave-title"
         aria-describedby="leave-desc"
-        @keydown="leave.onKeydown"
+        @keydown="ui.leave.onKeydown"
       >
         <p class="eyebrow">Antes de irte</p>
         <h2 id="leave-title" class="modal-title">¿Abandonar la sala?</h2>
-        <p id="leave-desc" class="lede">Saldrás de la sala {{ room?.code ?? '' }} y dejarás de ocupar tu plaza. La partida seguirá sin ti.</p>
+        <p id="leave-desc" class="lede">Saldrás de la sala {{ ui.room?.code ?? '' }} y dejarás de ocupar tu plaza. La partida seguirá sin ti.</p>
         <div class="modal-actions">
-          <button ref="leaveCancelButton" type="button" class="cta ghost" @click="leave.cancel">Quedarme</button>
-          <button ref="leaveConfirmButton" type="button" class="cta danger" :disabled="leaveBusy" @click="leave.confirm">Abandonar sala</button>
+          <button ref="leaveCancelButton" type="button" class="cta ghost" @click="ui.leave.cancel">Quedarme</button>
+          <button ref="leaveConfirmButton" type="button" class="cta danger" :disabled="ui.leaveBusy" @click="ui.leave.confirm">Abandonar sala</button>
         </div>
       </div>
     </div>
 
-    <div v-if="legalDoc" class="modal-backdrop">
+    <div v-if="ui.legalDoc" class="modal-backdrop">
       <div class="modal legal-modal" role="dialog" aria-modal="true" aria-labelledby="legal-title">
         <p class="eyebrow legal-brand"><span class="legal-brand-caos">CAOS</span> <span class="legal-brand-rest">EN LA MESA</span></p>
-        <h2 id="legal-title" class="modal-title">{{ legalTitle }}</h2>
+        <h2 id="legal-title" class="modal-title">{{ ui.legalTitle }}</h2>
         <div class="legal-body">
-          <template v-if="legalDoc === 'privacy'">
+          <template v-if="ui.legalDoc === 'privacy'">
             <p><strong>Responsable:</strong> equipo del proyecto Caos en la Mesa. Contacto: <a class="legal-link" href="https://github.com/josexs/caosenlamesa/issues" target="_blank" rel="noopener noreferrer">repositorio público del proyecto</a>.</p>
             <p>No necesitas cuenta ni correo: juegas con un alias.</p>
             <p>Durante la partida guardamos tu alias, tus respuestas (incluidas las de texto libre), tus votos y tu puntuación para poder mostrar la sala, los resultados y la clasificación. En modo +18 solo se guarda la confirmación de mayoría de edad necesaria para entrar a la sala.</p>
             <p><strong>Retención:</strong> las salas de espera inactivas caducan a las 24 horas y las salas terminadas o caducadas se eliminan a los 7 días. El historial de partidas archivado se conserva hasta 90 días y las valoraciones de preguntas se eliminan junto con su partida. La ventana de reconexión es de 2 minutos. Los registros técnicos del alojamiento pueden conservarse algo más.</p>
             <p>No usamos cookies publicitarias ni vendemos tus datos.</p>
           </template>
-          <template v-else-if="legalDoc === 'terms'">
+          <template v-else-if="ui.legalDoc === 'terms'">
             <p>Caos en la Mesa es un juego de fiesta para entretenimiento. Se ofrece tal cual, sin garantía de disponibilidad continua.</p>
             <p>El anfitrión configura y empieza la partida; el servidor decide fases, votos y puntuaciones. Los votos son anónimos.</p>
             <p>Las respuestas de texto son tuyas y se muestran a los jugadores de la sala. No publiques contenido ilegal, amenazas, acoso ni datos personales de terceros.</p>
             <p>El modo +18 requiere ser mayor de edad. Podemos retirar salas o contenido que incumpla estas reglas.</p>
           </template>
-          <template v-else-if="legalDoc === 'contact'">
+          <template v-else-if="ui.legalDoc === 'contact'">
             <p>Para soporte o sugerencias, abre una incidencia en el repositorio público del proyecto:</p>
             <p><a class="legal-link" href="https://github.com/josexs/caosenlamesa" target="_blank" rel="noopener noreferrer">github.com/josexs/caosenlamesa</a></p>
             <p>Indica solo el código de sala. No publiques alias, respuestas ni datos sensibles.</p>
@@ -2616,524 +1935,12 @@ function resetRatingFeedback(questionCardId: string | null) {
           </template>
         </div>
         <div class="modal-actions">
-          <button type="button" class="cta ghost" @click="legalDoc = null">Cerrar</button>
+          <button type="button" class="cta ghost" @click="ui.legalDoc = null">Cerrar</button>
         </div>
       </div>
     </div>
   </div>
 </template>
 
-<style scoped>
-.app {
-  --bg: #121018;
-  --surface: #1f1b2b;
-  --surface2: #2a2540;
-  --ink: #f6f2e8;
-  --muted: #b8b2c9;
-  --acid: #ffd21f;
-  --pink: #fb2b81;
-  --violet: #c31efd;
-  --orange: #ffb020;
-  --line: rgba(255, 255, 255, 0.1);
-  min-height: 100vh;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: 'DM Sans', system-ui, sans-serif;
-  position: relative;
-  /* clip (no hidden): hidden crearía un contenedor de scroll y rompería el
-     sticky de la barra de acción de la partida. */
-  overflow-x: clip;
-}
-/* Mientras se está en Admin se desactiva el pellizco en toda la superficie;
-   el scroll (vertical y horizontal de los paneles) sigue permitido. */
-.app.admin-zoom-locked { touch-action: pan-x pan-y; }
-.bg-noise { position: fixed; inset: 0; background-image: radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 18px 18px; pointer-events: none; opacity: .5; }
-.topbar { position: sticky; top: 0; z-index: 30; background: rgba(22,19,31,0.96); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.14); }
-.topbar-inner { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; max-width: 1240px; margin: 0 auto; min-height: 56px; padding: 10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); box-sizing: border-box; }
-.topbar-admin .topbar-inner { max-width: none; }
-.brand { display: flex; align-items: center; gap: 10px; background: none; border: 0; color: inherit; padding: 0; cursor: pointer; min-height: 44px; min-width: 0; }
-.brand-home-link { text-decoration: none; }
-.top-status { display: flex; gap: 8px; align-items: center; min-width: 0; flex: 0 1 auto; }
-.code-chip { background: rgba(255,210,31,.12); color: var(--acid); border: 1px solid rgba(255,210,31,.35); padding: 8px 12px; border-radius: 999px; font-weight: 800; font-size: .8rem; letter-spacing: .06em; white-space: nowrap; flex: 0 0 auto; }
-.me-chip { color: var(--muted); font-weight: 700; font-size: .85rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
-.rate-panel { margin-bottom: 12px; }
-.rate-q { margin: 0 0 8px; font-weight: 800; }
-.rate-row { display: flex; gap: 10px; flex-wrap: wrap; }
-.rate-btn { flex: 1; min-width: 150px; background: rgba(255,255,255,.05); border: 1px solid var(--line); color: inherit; border-radius: 12px; padding: 10px 14px; font: inherit; font-weight: 700; cursor: pointer; }
-.rate-btn.picked { border-color: var(--acid); background: rgba(255,210,31,.12); }
-.rate-btn:disabled { opacity: .5; cursor: default; }
-.banner { position: relative; z-index: 2; margin: 12px auto 0; width: calc(100% - 32px); max-width: 1180px; padding: 12px 16px; border-radius: 14px; font-weight: 600; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
-.error-banner { background: rgba(251,43,129,.12); border: 1px solid rgba(251,43,129,.4); }
-.warn-banner { background: rgba(255,176,32,.1); border: 1px solid rgba(255,176,32,.4); }
-.info-banner { background: rgba(125,211,252,.1); border: 1px solid rgba(125,211,252,.4); }
-.tab-conflict-actions { display: flex; gap: 14px; flex-wrap: wrap; }
-.ok-banner { background: rgba(255,210,31,.1); border: 1px solid rgba(255,210,31,.35); }
-.link-btn { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
-.screen { position: relative; z-index: 1; padding: 20px 16px 40px; max-width: 1180px; margin: 0 auto; width: 100%; }
-.screen.admin { max-width: none; padding: 0; margin: 0; }
-.screen.admin > .back { margin: 16px 24px 0; }
-@media (max-width: 980px) {
-  .screen.admin > .back { margin: 12px 12px 0; }
-}
-.screen.home { max-width: 1240px; padding-top: 20px; }
-.eyebrow { color: var(--acid); font-weight: 700; text-transform: uppercase; letter-spacing: .14em; font-size: .74rem; margin: 0 0 10px; }
-.display { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; line-height: .95; letter-spacing: -.03em; font-size: clamp(2.2rem, 9vw, 5.2rem); margin: 0; }
-.display.small { font-size: clamp(1.9rem, 7vw, 3.6rem); }
-.acid { color: var(--acid); }
-.pink { color: var(--pink); }
-.lede { color: var(--muted); font-size: 1rem; line-height: 1.6; max-width: 640px; margin: 16px 0 0; }
-.section-head { margin: 16px 0 24px; }
-.section-head.narrow { max-width: 700px; }
-.section-head.center { text-align: center; margin-left: auto; margin-right: auto; }
-.section-head.center .lede { margin-left: auto; margin-right: auto; }
-.compact-head { margin: 10px 0 16px; }
-.cta { background: var(--acid); color: #121018; border: 0; padding: 14px 22px; border-radius: 14px; font-weight: 800; font-size: 1rem; cursor: pointer; min-height: 52px; box-shadow: 5px 5px 0 rgba(251,43,129,.55); transition: transform .12s, box-shadow .12s; font-family: 'Bricolage Grotesque', sans-serif; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
-.cta:hover:not(:disabled) { transform: translate(-2px,-2px); box-shadow: 7px 7px 0 rgba(251,43,129,.55); }
-.cta:active:not(:disabled) { transform: translate(1px,1px); box-shadow: 2px 2px 0 rgba(251,43,129,.55); }
-.cta:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
-.cta.ghost { background: transparent; color: var(--ink); border: 2px solid rgba(255,255,255,.25); box-shadow: none; }
-.cta.big { width: 100%; }
-.full-mobile { width: 100%; }
-.input { background: #14121c; color: var(--ink); border: 2px solid rgba(255,255,255,.14); border-radius: 14px; padding: 14px 16px; font: inherit; font-size: 16px; min-height: 52px; width: 100%; }
-.input:focus { outline: none; border-color: var(--acid); box-shadow: 0 0 0 4px rgba(255,210,31,.12); }
-.code-input-full { text-transform: uppercase; font-weight: 800; letter-spacing: .08em; }
-.back { background: none; border: 0; color: var(--muted); font-weight: 700; padding: 10px 0; cursor: pointer; min-height: 44px; font-size: .95rem; }
-.back:hover { color: var(--ink); }
-.navpill { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 10px 14px; border-radius: 999px; font-weight: 700; font-size: .85rem; cursor: pointer; min-height: 44px; }
-.navpill:hover { color: var(--ink); }
-.hero { display: grid; gap: 14px; padding: 8px 0 0; align-items: start; }
-.hero-copy { min-width: 0; }
-@media (max-width: 759px) {
-  .hero-copy { display: contents; }
-  .hero .eyebrow { order: 0; }
-  .hero-title { order: 1; }
-  .hero .lede { order: 2; margin-top: 0; }
-  .hero-cards { order: 3; }
-  .hero-actions { order: 4; margin-top: 0; }
-}
-.hero .eyebrow { font-size: .68rem; line-height: 1.45; letter-spacing: .12em; margin-bottom: 8px; }
-.hero-title { font-size: clamp(2.15rem, 8.8vw, 4.05rem); line-height: .97; letter-spacing: -.035em; }
-.hero .lede { margin-top: 12px; font-size: .96rem; line-height: 1.55; max-width: 44ch; }
-.hero-actions { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; align-items: stretch; }
-.join-card { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.12); border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.join-title { margin: 0; font-weight: 800; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.15rem; }
-.compact-field { margin-bottom: 0; gap: 6px; }
-.field { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
-.field span { font-weight: 700; color: #e9e4f5; font-size: .95rem; }
-.join-card .field span { font-size: .88rem; }
-.small-check { font-size: .84rem; line-height: 1.4; color: #e6e1f2; gap: 10px; }
-.check { display: flex; gap: 12px; align-items: flex-start; font-weight: 600; line-height: 1.45; }
-.check input { width: 22px; height: 22px; margin-top: 1px; accent-color: var(--pink); flex-shrink: 0; }
-.join-card .check { cursor: pointer; }
-.join-card .cta.ghost { border-color: rgba(246,242,232,.32); color: var(--ink); background: rgba(255,255,255,.04); }
-.join-card .cta.ghost:hover:not(:disabled) { border-color: var(--acid); color: var(--acid); background: rgba(255,210,31,.08); }
-.join-card .cta.ghost:disabled { opacity: 1; color: #938ca7; border-color: rgba(255,255,255,.14); background: rgba(255,255,255,.025); box-shadow: none; cursor: not-allowed; }
-/* Hero: composición de cartas */
-.hero-cards { position: relative; min-height: 356px; margin-top: 4px; }
-.hero-cards .hero-logo { position: absolute; display: block; left: 50%; top: 16px; transform: translateX(-50%); height: 150px; width: auto; max-width: 190px; border-radius: 22px; z-index: 1; filter: drop-shadow(0 18px 36px rgba(251,43,129,.3)); }
-.hero-cards .glow { position: absolute; border-radius: 50%; filter: blur(46px); opacity: .5; pointer-events: none; }
-.glow-a { width: 190px; height: 190px; background: var(--pink); left: 6%; top: 12%; }
-.glow-b { width: 170px; height: 170px; background: var(--violet); right: 2%; bottom: 10%; }
-.spark { position: absolute; color: var(--acid); font-size: 1.15rem; opacity: .9; }
-.spark-a { right: 8%; top: 4%; transform: rotate(12deg); }
-.spark-b { left: 3%; bottom: 14%; color: var(--pink); transform: rotate(-14deg); }
-.float-card { position: absolute; border-radius: 18px; padding: 14px 16px; box-shadow: 0 18px 36px rgba(0,0,0,.4); }
-.question-float { background: var(--acid); color: #121018; width: min(66%, 280px); left: 0; top: 146px; transform: rotate(-4deg); z-index: 2; }
-.question-float p { font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.12rem; font-weight: 800; line-height: 1.1; margin: 6px 0 0; }
-.answer-float { background: var(--surface2); border: 1px solid rgba(255,255,255,.16); width: min(60%, 240px); right: 0; top: 244px; transform: rotate(5deg); z-index: 3; }
-.answer-float p { font-size: .9rem; font-weight: 700; line-height: 1.3; margin: 6px 0 0; }
-.vote-float { position: absolute; z-index: 4; left: 6%; bottom: 6px; background: rgba(31,27,43,.95); border: 1px solid rgba(255,210,31,.5); color: var(--acid); border-radius: 999px; padding: 8px 14px; font-weight: 800; font-size: .8rem; transform: rotate(-3deg); box-shadow: 0 10px 24px rgba(0,0,0,.35); }
-.card-label { font-size: .62rem; font-weight: 800; letter-spacing: .12em; color: #4a5a10; display: block; }
-.card-label.dark { color: var(--pink); }
-.sticker { position: absolute; left: 2%; bottom: 50px; background: var(--pink); color: #121018; padding: 7px 12px; border-radius: 999px; font-weight: 800; font-size: .78rem; transform: rotate(-5deg); z-index: 5; }
-.sticker2 { left: auto; right: 2%; top: 0; bottom: auto; background: var(--violet); color: white; padding: 7px 12px; font-size: .78rem; transform: rotate(7deg); }
 
-/* Cinta tipográfica de marca */
-.ticker { margin: 28px -16px 0; background: var(--acid); color: #121018; border-block: 2px solid #121018; overflow: hidden; transform: rotate(-1.2deg); }
-.ticker-track { display: flex; gap: 22px; align-items: center; width: max-content; padding: 10px 0; animation: ticker 26s linear infinite; }
-.ticker-track span { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 1rem; letter-spacing: .08em; white-space: nowrap; }
-.ticker-track i { font-style: normal; font-size: .9rem; }
-.ticker-track .t-pink { color: var(--pink); }
-.ticker-track .t-violet { color: var(--violet); }
-@keyframes ticker { to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) {
-  .ticker-track { animation: none; }
-}
-
-/* Secciones de contenido */
-.section-title { margin: 36px 0 16px; }
-.section-title .lede { margin-top: 10px; }
-.demo-grid { display: grid; gap: 12px; }
-.demo-scene { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 20px; padding: 14px; display: grid; gap: 10px; align-content: start; min-width: 0; }
-.scene-tag { font-size: .68rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--acid); }
-.scene-card { border-radius: 14px; padding: 12px 14px; }
-.scene-q { background: var(--acid); color: #121018; transform: rotate(-1.5deg); }
-.scene-q p { margin: 4px 0 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 1rem; line-height: 1.2; }
-.scene-stack { display: grid; gap: 6px; }
-.mini-card { background: var(--surface2); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 9px 12px; font-weight: 700; font-size: .84rem; }
-.mc-a { transform: rotate(-1deg); }
-.mc-b { transform: rotate(1.5deg); }
-.mc-c { transform: rotate(-.5deg); }
-.scene-votes { display: grid; gap: 6px; }
-.vote-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .8rem; }
-.vote-row strong { color: var(--pink); font-family: 'Bricolage Grotesque', sans-serif; }
-.anon-chip { justify-self: start; background: rgba(195,30,253,.16); border: 1px solid rgba(195,30,253,.5); color: #e9a8ff; border-radius: 999px; padding: 4px 10px; font-size: .7rem; font-weight: 800; }
-.scene-win { position: relative; background: linear-gradient(135deg, rgba(255,210,31,.16), rgba(251,43,129,.14)); border: 1px solid rgba(255,210,31,.55); }
-.scene-win p { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 1.02rem; }
-.win-badge { position: absolute; right: 10px; top: -10px; background: var(--pink); color: #121018; border-radius: 999px; padding: 2px 10px; font-weight: 800; font-size: .8rem; transform: rotate(6deg); }
-.win-sub { color: var(--muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
-.scene-cap { margin: 0; color: var(--muted); font-size: .78rem; line-height: 1.45; }
-
-/* Modos */
-.mode-showcase { display: grid; gap: 12px; }
-.mode-block { border-radius: 22px; padding: 18px; border: 1px solid var(--line); display: grid; gap: 6px; align-content: start; transition: transform .15s, border-color .15s; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.mode-block .mode-emoji { font-size: 1.8rem; }
-.mode-block .mode-name { font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.3rem; font-weight: 800; }
-.mode-block .mode-desc { color: var(--muted); }
-.mode-block .mode-pick { margin-top: 4px; font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--acid); }
-.mode-block:hover, .mode-block:focus-visible { transform: translateY(-2px); border-color: rgba(255,255,255,.35); outline: none; }
-.mode-block.familiar { background: rgba(255,210,31,.08); border-color: rgba(255,210,31,.4); }
-.mode-block.adult { background: rgba(251,43,129,.08); border-color: rgba(251,43,129,.45); }
-.mode-block.chaos { background: rgba(195,30,253,.08); border-color: rgba(195,30,253,.45); }
-
-/* Por qué engancha */
-.why-grid { display: grid; gap: 0 24px; }
-.why-item { border-top: 1px solid var(--line); padding: 14px 0; }
-.why-item strong { display: block; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.05rem; margin-bottom: 4px; }
-.why-item p { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
-
-/* CTA final */
-.final-cta { position: relative; margin: 40px -16px 0; padding: 36px 16px; background: radial-gradient(120% 100% at 0% 0%, rgba(195,30,253,.18), transparent 55%), radial-gradient(100% 100% at 100% 100%, rgba(251,43,129,.2), transparent 55%); border-top: 1px solid var(--line); display: grid; gap: 12px; justify-items: start; overflow: hidden; }
-.final-cta .display { font-size: clamp(2rem, 7vw, 3.4rem); margin: 0; }
-.final-cta .lede { margin: 0; }
-.big-cta { margin-top: 6px; }
-/* JOIN INVITE (direct /join/CODE) */
-.join-invite { padding-top: 0; }
-.join-invite-shell { max-width: 560px; margin: 0 auto; }
-.join-invite-title { font-size: clamp(1.9rem, 7.5vw, 3.2rem); line-height: .98; margin: 4px 0 6px; }
-.join-invite-mode { margin: 0 0 10px; }
-.join-invite-panel { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
-.join-invite-panel .field { margin-bottom: 0; }
-.join-invite-note { margin: 0; }
-@media (max-width: 420px) {
-  .join-invite-shell .eyebrow { margin-bottom: 6px; }
-  .join-invite-title { font-size: clamp(1.75rem, 8.5vw, 2.4rem); margin: 2px 0 4px; }
-  .join-invite-mode { margin: 0 0 8px; font-size: .88rem; }
-  .join-invite-panel { gap: 10px; padding: 14px; }
-}
-.create-layout { display: grid; gap: 20px; }
-.panel { background: rgba(31,27,43,.72); border: 1px solid var(--line); border-radius: 28px; padding: 20px; }
-.field-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-.value { color: var(--acid); font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.3rem; }
-.range { width: 100%; accent-color: var(--acid); min-height: 44px; cursor: pointer; }
-.range-hints { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; margin-top: -4px; }
-.deck-hint { margin: 0 0 16px; }
-.mode-cards { display: grid; gap: 12px; grid-template-columns: 1fr; }
-.mode-card { background: #171420; border: 2px solid rgba(255,255,255,.1); color: var(--ink); padding: 16px; border-radius: 18px; text-align: left; cursor: pointer; min-height: 72px; }
-.mode-card strong { display: block; font-size: 1.05rem; margin: 0 0 4px; font-family: 'Bricolage Grotesque', sans-serif; }
-.mode-card small { color: var(--muted); line-height: 1.45; display: block; font-size: .88rem; }
-.mode-card.selected { border-color: var(--acid); background: rgba(255,210,31,.06); box-shadow: inset 0 0 0 1px var(--acid); }
-.mode-card.adult.selected { border-color: var(--pink); box-shadow: inset 0 0 0 1px var(--pink); background: rgba(251,43,129,.06); }
-.mode-card.chaos.selected { border-color: var(--violet); box-shadow: inset 0 0 0 1px var(--violet); background: rgba(195,30,253,.08); }
-.mode-emoji { font-size: 1.6rem; }
-.adult-warning { background: rgba(251,43,129,.08); border: 1px solid rgba(251,43,129,.35); border-radius: 18px; padding: 16px; margin-bottom: 20px; }
-.adult-warning p { color: var(--muted); margin: 8px 0 12px; line-height: 1.5; }
-.lobby-layout { display: flex; flex-direction: column; gap: 14px; }
-.lobby-main { display: contents; }
-.lobby-head { order: 1; margin: 0; }
-.lobby-head .display { font-size: clamp(2.2rem, 8vw, 3.2rem); }
-.lobby-head .lede { margin-top: 10px; }
-.code-box { order: 2; background: var(--acid); color: #121018; padding: 16px; border-radius: 24px; transform: rotate(-.6deg); box-shadow: 8px 8px 0 rgba(251,43,129,.45); max-width: 100%; min-width: 0; }
-.lobby-layout .adult-warning { order: 3; margin: 0; }
-.players-panel { order: 4; }
-.side-panel { order: 5; }
-.code-label { font-size: .72rem; font-weight: 800; letter-spacing: .16em; }
-.code-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 6px; flex-wrap: wrap; }
-.code { font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(2rem, 8vw, 2.4rem); line-height: 1; }
-.copy-btn { background: #121018; color: var(--acid); border: 0; padding: 10px 14px; border-radius: 12px; font-weight: 800; cursor: pointer; min-height: 46px; min-width: 88px; }
-.code-hint { margin: 0; font-size: .82rem; font-weight: 600; opacity: .78; line-height: 1.4; }
-.invite-block { margin-top: 12px; display: grid; gap: 12px; }
-.invite-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
-.invite-url { flex: 1 1 auto; min-width: 0; max-width: 100%; background: rgba(0,0,0,.18); border: 1px dashed rgba(18,16,24,.45); border-radius: 10px; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .74rem; white-space: normal; overflow-wrap: anywhere; }
-.share-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; margin: 0; }
-.share-actions .share-btn:first-child { grid-column: 1 / -1; }
-.share-btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; padding: 11px 12px; font-size: .88rem; min-height: 46px; }
-.share-actions .copy-btn { min-width: 0; width: 100%; }
-.code-box .share-btn { background: #121018; color: #f6f2e8; border: 2px solid #121018; box-shadow: 4px 4px 0 rgba(18,16,24,.25); }
-.code-box .share-btn.ghost { background: #121018; color: #f6f2e8; border-color: #121018; }
-.code-box .cta.share-btn:hover:not(:disabled) { box-shadow: 6px 6px 0 rgba(18,16,24,.25); }
-.qr-block { margin-top: 2px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
-.qr-block .code-hint { max-width: 28ch; }
-.qr-img { border-radius: 12px; background: #fff; padding: 8px; width: 176px; height: 176px; flex: 0 0 auto; }
-.cta:focus-visible, .copy-btn:focus-visible, .share-btn:focus-visible { outline: 3px solid var(--acid); outline-offset: 2px; }
-.code-box .cta:focus-visible, .code-box .copy-btn:focus-visible, .code-box .share-btn:focus-visible { outline-color: #121018; }
-.panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
-.panel-head h2 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.6rem; }
-.count { color: var(--muted); font-size: 1rem; }
-.live-dot { color: var(--acid); font-weight: 700; font-size: .85rem; }
-.live-dot::before { content: ''; display: inline-block; width: 8px; height: 8px; background: var(--acid); border-radius: 50%; margin-right: 8px; box-shadow: 0 0 0 4px rgba(255,210,31,.15); vertical-align: middle; }
-.players { display: flex; flex-direction: column; gap: 10px; }
-.player-row { display: flex; align-items: center; gap: 12px; padding: 14px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06); border-radius: 18px; min-width: 0; }
-.player-row.you { border-color: rgba(255,210,31,.25); background: rgba(255,210,31,.04); }
-.player-row.offline { opacity: .6; }
-.avatar { width: 46px; height: 46px; border-radius: 16px; display: grid; place-items: center; font-size: 1rem; font-weight: 800; flex-shrink: 0; background: var(--surface2); color: var(--acid); font-family: 'Bricolage Grotesque', sans-serif; }
-.player-meta { flex: 1; min-width: 0; }
-.player-meta strong { display: block; font-size: .98rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.player-meta small { color: var(--muted); font-size: .83rem; }
-.you-tag { color: var(--acid); font-weight: 800; white-space: nowrap; }
-.player-tags { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
-.tag { font-size: .62rem; font-weight: 800; letter-spacing: .06em; padding: 7px 9px; border-radius: 999px; background: rgba(255,255,255,.06); color: var(--muted); white-space: nowrap; }
-.tag.host { background: rgba(255,176,32,.16); color: var(--orange); }
-.tag.on { background: rgba(255,210,31,.1); color: var(--acid); }
-.rules { display: flex; flex-direction: column; gap: 0; margin: 16px 0 22px; }
-.rule { display: flex; gap: 14px; align-items: flex-start; padding: 14px 0; border-bottom: 1px dashed rgba(255,255,255,.1); }
-.rule:last-child { border-bottom: 0; }
-.rule span { font-size: 1.3rem; line-height: 1; margin-top: 2px; }
-.rule strong { display: block; margin-bottom: 3px; }
-.rule small { color: var(--muted); line-height: 1.45; }
-.lobby-cta-wrap { margin-top: auto; display: flex; flex-direction: column; gap: 12px; }
-.muted-note { color: var(--muted); font-size: .86rem; line-height: 1.55; margin: 14px 0 0; }
-.submit-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.phase-top { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
-.compact-top { align-items: center; }
-.phase-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.pill { background: rgba(255,255,255,.06); border: 1px solid var(--line); padding: 10px 12px; border-radius: 999px; font-weight: 800; font-size: .7rem; letter-spacing: .06em; white-space: nowrap; }
-.timer { background: var(--acid); color: #121018; padding: 10px 16px; border-radius: 16px; text-align: center; min-width: 96px; box-shadow: 5px 5px 0 rgba(251,43,129,.45); margin-left: auto; }
-.timer.urgent { background: var(--pink); }
-.timer.done { background: rgba(255,255,255,.08); color: var(--ink); box-shadow: none; }
-.timer-label { display: block; font-size: .62rem; font-weight: 800; letter-spacing: .14em; }
-.timer strong { font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.7rem; line-height: 1; }
-.question-stage { margin: 8px 0 20px; }
-.question-card { background: var(--acid); color: #121018; padding: 24px 20px; border-radius: 28px; max-width: 900px; box-shadow: 8px 8px 0 rgba(195,30,253,.45); transform: rotate(-1deg); }
-.question-text { font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(1.8rem, 6vw, 3.8rem); line-height: 1.04; font-weight: 800; margin: 14px 0 18px; letter-spacing: -.03em; }
-.question-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-weight: 700; font-size: .88rem; }
-.answers-count { background: rgba(18,16,24,.12); padding: 6px 10px; border-radius: 999px; }
-.area-head { margin-bottom: 14px; }
-.row-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-end; }
-.area-head h2 { font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.6rem; margin: 0 0 4px; }
-.area-head p { margin: 0; color: var(--muted); line-height: 1.5; }
-.swipe-hint { color: var(--muted); font-size: .78rem; font-weight: 700; white-space: nowrap; padding-bottom: 4px; }
-.sent-msg { color: var(--acid); font-weight: 700; line-height: 1.6; }
-.options { display: grid; grid-auto-flow: column; grid-auto-columns: 78%; gap: 14px; overflow-x: auto; padding: 6px 2px 10px; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
-.options::-webkit-scrollbar { height: 8px; }
-.options::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 999px; }
-.answer-card { background: #f6f2e8; color: #121018; border: 3px solid transparent; border-radius: 24px; padding: 20px; text-align: left; min-height: 168px; cursor: pointer; box-shadow: 0 10px 24px rgba(0,0,0,.2); transition: transform .14s, box-shadow .14s; position: relative; scroll-snap-align: start; display: flex; flex-direction: column; }
-.answer-card:hover:not(:disabled) { transform: translateY(-4px); box-shadow: 0 18px 30px rgba(0,0,0,.28); }
-.answer-card p { font-size: 1.12rem; line-height: 1.35; font-weight: 700; margin: 14px 0 0; }
-.answer-card.selected { border-color: var(--pink); background: #fffaf0; box-shadow: 0 0 0 4px rgba(251,43,129,.2), 0 18px 30px rgba(0,0,0,.28); transform: translateY(-4px); }
-.card-top-row { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; min-height: 28px; }
-.pick-mark { display: inline-block; background: #121018; color: var(--acid); padding: 6px 10px; border-radius: 999px; font-size: .65rem; font-weight: 800; letter-spacing: .1em; white-space: nowrap; }
-.pick-mark.pending { background: #fff; color: #121018; }
-.free-text { margin-top: 18px; max-width: 720px; }
-.textarea { min-height: 100px; resize: vertical; line-height: 1.5; }
-.char-count { color: var(--muted); font-size: .78rem; text-align: right; }
-.sticky-action { position: sticky; bottom: 0; z-index: 25; margin-top: 20px; padding: 12px 0 calc(8px + env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(18,16,24,1) 72%, rgba(18,16,24,0)); }
-.sticky-action-inner { background: rgba(31,27,43,.96); border: 1px solid rgba(255,255,255,.12); border-radius: 22px; padding: 14px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 -8px 30px rgba(0,0,0,.2); backdrop-filter: blur(8px); }
-.sticky-summary { min-width: 0; }
-.sticky-label { display: block; color: var(--muted); font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 4px; }
-.sticky-text { display: block; font-size: .98rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.action-btn { width: 100%; }
-.pending-voters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; max-width: 100%; min-width: 0; }
-.pending-label { color: var(--muted); font-size: .74rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
-.pending-list { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; min-width: 0; }
-.pending-chip { background: rgba(255,255,255,.07); border: 2px solid rgba(255,255,255,.2); border-radius: 999px; padding: 4px 10px; font-size: .82rem; font-weight: 700; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
-.pending-chip.offline { border-style: dashed; opacity: .7; }
-.pending-offline { color: var(--muted); font-weight: 600; }
-.pending-done { margin: 0; color: var(--muted); font-size: .86rem; }
-.tally-list { display: grid; gap: 10px; margin-top: 12px; }
-.tally-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 2px solid transparent; border-radius: 14px; background: rgba(255,255,255,.04); min-width: 0; }
-.tally-row.top { border-color: var(--acid); background: rgba(255,210,31,.1); }
-.tally-letter { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.12); font-weight: 800; font-size: .8rem; }
-.tally-body { min-width: 0; flex: 1; }
-.tally-text { margin: 0 0 6px; font-size: .9rem; line-height: 1.35; overflow-wrap: anywhere; }
-.tally-bar-wrap { height: 6px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; }
-.tally-bar { height: 100%; border-radius: 999px; background: var(--acid); }
-.tally-votes { flex: none; font-size: .8rem; font-weight: 700; color: var(--muted); white-space: nowrap; }
-.vote-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 18px 0 8px; }
-.vote-card { background: #f6f2e8; color: #121018; border: 3px solid transparent; border-radius: 22px; padding: 18px; text-align: left; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,.18); transition: transform .14s; min-width: 0; width: 100%; }
-.vote-card:hover:not(:disabled) { transform: translateY(-2px); }
-.vote-card.selected { border-color: var(--acid); box-shadow: 0 0 0 4px rgba(255,210,31,.2), 0 16px 26px rgba(0,0,0,.24); background: #fffdf5; }
-.vote-card:disabled { cursor: default; opacity: .85; }
-.vote-card p { font-size: 1.05rem; line-height: 1.4; font-weight: 700; margin: 12px 0 0; overflow-wrap: anywhere; }
-.vote-card-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; min-height: 26px; }
-.vote-card-marks { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-.own-answer-mark { display: inline-block; background: #ffb6d5; color: #5a1030; padding: 6px 10px; border-radius: 999px; font-size: .65rem; font-weight: 800; letter-spacing: .1em; white-space: nowrap; }
-.vote-card.mine { border-color: rgba(251,43,129,.55); }
-.vote-card.mine.selected { border-color: var(--pink); box-shadow: 0 0 0 4px rgba(251,43,129,.2), 0 16px 26px rgba(0,0,0,.24); }
-.self-vote-warning { color: #ffb6d5; white-space: normal; }
-.vote-card-foot { margin-top: 10px; }
-.vote-count { color: #6f6783; font-weight: 700; font-size: .85rem; }
-.winner-stage { text-align: center; padding: 6px 0 16px; }
-.winner-title { margin-bottom: 20px; }
-.winner-card-wrap { position: relative; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-.winner-card { background: var(--acid); color: #121018; padding: 26px 20px; border-radius: 30px; box-shadow: 10px 10px 0 rgba(251,43,129,.5); transform: rotate(-1deg); position: relative; z-index: 2; text-align: left; }
-.winner-card p { font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(1.7rem, 5.5vw, 3.2rem); line-height: 1.06; font-weight: 800; margin: 14px 0 0; overflow-wrap: anywhere; }
-.winner-meta-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
-.points-badge { background: #121018; color: var(--acid); padding: 10px 16px; border-radius: 999px; font-weight: 800; white-space: nowrap; }
-.confetti { position: absolute; inset: -20px 0 auto 0; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
-.confetti-piece { position: absolute; top: 0; width: 12px; height: 18px; border-radius: 3px; animation: fall 1.8s ease-in infinite; opacity: .9; }
-@keyframes fall { 0% { transform: translateY(-10px) rotate(0deg); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(260px) rotate(260deg); opacity: 0; } }
-.results-bottom { display: grid; gap: 20px; margin-top: 20px; align-items: start; }
-.score-list { display: flex; flex-direction: column; gap: 10px; }
-.score-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px; border-radius: 16px; background: rgba(255,255,255,.03); }
-.score-row.top { background: rgba(255,210,31,.08); border: 1px solid rgba(255,210,31,.2); }
-.score-row.you { outline: 1px solid rgba(251,43,129,.25); }
-.rank { font-weight: 800; color: var(--muted); }
-.score-name-wrap { min-width: 0; }
-.score-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; }
-.score-bar-wrap { height: 8px; background: rgba(255,255,255,.08); border-radius: 999px; overflow: hidden; }
-.score-bar { height: 100%; border-radius: 999px; min-width: 8px; background: var(--acid); }
-.score-pts { text-align: right; font-weight: 800; color: var(--acid); white-space: nowrap; }
-.action-row { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
-/* Pantalla final */
-.final-stage { padding-top: 12px; }
-.final-standings .score-row { grid-template-columns: 44px minmax(0, 1fr) auto; }
-.tie-badge { display: inline-block; background: rgba(251,43,129,.14); border: 1px solid rgba(251,43,129,.4); color: #ff9ac4; border-radius: 999px; padding: 1px 8px; font-size: .66rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
-.rounds-summary { padding: 0; }
-.rounds-summary > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 16px 18px; cursor: pointer; list-style: none; font-weight: 800; font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.05rem; }
-.rounds-summary > summary::-webkit-details-marker { display: none; }
-.rounds-summary > summary .muted-note { margin: 0; font-weight: 600; }
-.rounds-summary[open] > summary { border-bottom: 1px solid var(--line); }
-.summary-rounds { list-style: none; margin: 0; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
-.summary-round { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; align-items: start; }
-.summary-round-n { font-weight: 800; color: var(--acid); font-size: .8rem; padding-top: 2px; }
-.summary-round-body { min-width: 0; display: grid; gap: 4px; }
-.summary-question { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.35; overflow-wrap: anywhere; }
-.summary-answer { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
-.summary-votes { color: var(--muted); font-size: .8rem; font-weight: 700; white-space: nowrap; }
-.final-actions .muted-note { margin: 0; }
-.waiting-host { padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,.03); border: 1px dashed var(--line); text-align: center; }
-@media (min-width: 760px) {
-  .rounds-summary > summary { padding: 18px 22px; }
-  .summary-rounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; padding: 16px 22px 20px; }
-  .final-standings .score-row { padding: 14px 16px; }
-}
-.next-panel h3 { font-family: 'Bricolage Grotesque', sans-serif; font-size: 2rem; margin: 6px 0 8px; }
-.next-panel .cta { margin-top: 14px; }
-.footer { position: relative; z-index: 1; pointer-events: none; padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); max-width: 1180px; margin: 0 auto; display: flex; gap: 16px; justify-content: space-between; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
-.footer-links { pointer-events: auto; display: flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; }
-.footer-link { background: none; border: 0; color: inherit; font: inherit; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.footer-link:hover, .footer-link:focus-visible { color: var(--ink); }
-.legal-modal { max-height: min(82vh, 720px); overflow: auto; }
-.legal-brand { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; letter-spacing: .02em; font-size: .78rem; display: flex; gap: 6px; align-items: baseline; }
-.legal-brand-caos { color: #f6f2e8; }
-.legal-brand-rest { color: #ffd21f; }
-.legal-body { display: grid; gap: 10px; line-height: 1.5; }
-.legal-body p { margin: 0; }
-.legal-link { color: var(--acid); overflow-wrap: anywhere; }
-@media (min-width: 760px) {
-  .screen { padding: 32px 28px 56px; }
-  .topbar-inner { padding-left: 28px; padding-right: 28px; min-height: 64px; }
-  .me-chip { max-width: 240px; }
-  .screen.home { padding-top: 36px; }
-  .banner { width: calc(100% - 56px); }
-  .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(28px, 4vw, 52px); padding: 10px 0 0; align-items: center; }
-  .hero-title { font-size: clamp(2.5rem, 5.2vw, 4.05rem); }
-  .hero .eyebrow { font-size: .72rem; margin-bottom: 10px; }
-  .hero .lede { margin-top: 16px; font-size: 1rem; line-height: 1.6; max-width: 56ch; }
-  .hero-actions { margin-top: 22px; gap: 14px; }
-  .join-card { width: 100%; max-width: none; padding: 20px; gap: 14px; }
-  .join-card .compact-field { gap: 7px; }
-  .join-card .field span { font-size: .92rem; }
-  .small-check { font-size: .86rem; }
-  .hero-cards { min-height: 480px; margin-top: 0; }
-  .hero-cards .hero-logo { display: block; position: absolute; left: 50%; z-index: 1; height: clamp(180px, 22vw, 320px); max-width: 380px; top: 50%; transform: translate(-50%, -50%); border-radius: 26px; filter: drop-shadow(0 22px 44px rgba(251,43,129,.3)); }
-  .float-card { border-radius: 22px; padding: 20px 22px; }
-  .question-float { width: min(52%, 300px); left: 0; top: 0; }
-  .question-float p { font-size: clamp(1.15rem, 1.6vw, 1.6rem); line-height: 1.08; margin-top: 8px; }
-  .answer-float { width: min(48%, 270px); right: 0; top: auto; bottom: 0; border-width: 2px; }
-  .answer-float p { font-size: clamp(.85rem, 1.05vw, 1.02rem); margin-top: 8px; }
-  .vote-float { left: 2%; bottom: 10px; padding: 9px 14px; font-size: .84rem; }
-  .card-label { font-size: .66rem; letter-spacing: .14em; }
-  .sticker { left: 2%; bottom: 56px; padding: 8px 13px; font-size: .82rem; transform: rotate(-6deg); }
-  .sticker2 { left: auto; bottom: auto; right: 1%; top: 0; padding: 8px 13px; font-size: .8rem; transform: rotate(8deg); }
-  .glow-a { width: 300px; height: 300px; }
-  .glow-b { width: 260px; height: 260px; }
-  .ticker { margin-left: -28px; margin-right: -28px; }
-  .ticker-track span { font-size: 1.15rem; }
-  .demo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-  .mode-showcase { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .mode-block { padding: 22px; min-height: 150px; }
-  .why-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .final-cta { margin-left: -28px; margin-right: -28px; padding: 56px 28px; }
-  .hero-actions .cta.full-mobile { width: auto; align-self: flex-start; }
-  .hero-actions > .cta.full-mobile { min-width: 220px; }
-  .hero-actions .join-card .cta.full-mobile { width: 100%; }
-  .create-layout { grid-template-columns: 1fr; max-width: none; }
-  .screen.create { max-width: 760px; }
-  .mode-cards { grid-template-columns: repeat(3, 1fr); }
-  .options { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; padding: 0; }
-  .swipe-hint { display: none; }
-  .vote-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .results-bottom { grid-template-columns: 1.2fr .8fr; }
-  .sticky-action-inner { flex-direction: row; align-items: center; justify-content: space-between; }
-  .action-btn { width: auto; min-width: 240px; }
-}
-@media (min-width: 1024px) {
-  .screen.lobby { padding-top: 20px; }
-  .lobby-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 16px; align-items: start; }
-  .lobby-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  .lobby-head { grid-column: 1; grid-row: 1; margin: 0; }
-  .lobby-head .display { font-size: clamp(2.2rem, 4vw, 3.4rem); }
-  .lobby-head .lede { margin-top: 10px; font-size: .96rem; line-height: 1.5; }
-  .lobby-layout .panel { padding: 16px; border-radius: 24px; }
-  .players-panel .panel-head { margin-bottom: 10px; }
-  .players-panel .panel-head h2 { font-size: 1.4rem; }
-  .players-panel .players { max-height: 240px; overflow-y: auto; gap: 8px; padding-right: 4px; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: rgba(255,210,31,.45) transparent; }
-  .players-panel .players::-webkit-scrollbar { width: 6px; }
-  .players-panel .players::-webkit-scrollbar-thumb { background: rgba(255,210,31,.45); border-radius: 999px; }
-  .players-panel .player-row { padding: 10px 12px; gap: 10px; border-radius: 14px; }
-  .players-panel .avatar { width: 40px; height: 40px; border-radius: 13px; }
-  .side-panel { display: flex; flex-direction: column; gap: 12px; }
-  .side-panel .eyebrow { margin: 0; }
-  .side-panel .rules { order: 2; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
-  .side-panel .rule { padding: 7px 0; gap: 10px; }
-  .side-panel .rule span { font-size: 1.1rem; }
-  .side-panel .rule strong { font-size: .9rem; margin-bottom: 2px; }
-  .side-panel .rule small { font-size: .78rem; line-height: 1.35; }
-  .side-panel > .lobby-cta-wrap { order: 1; margin-top: 0; gap: 8px; }
-  .side-panel .lobby-cta-wrap .cta { min-height: 44px; padding: 9px 14px; font-size: .9rem; }
-  .side-panel.editing { display: block; }
-  .side-panel.editing .lobby-cta-wrap { margin-top: 12px; }
-  .side-panel .muted-note { margin: 0; }
-  .code-box { grid-column: 2; grid-row: 1; align-self: start; padding: 18px; transform: rotate(-1deg); }
-  .code-box .code { font-size: clamp(2.2rem, 5vw, 2.8rem); }
-  .code-box .invite-block { margin-top: 12px; gap: 12px; }
-  .code-box .share-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  .code-box .share-actions .share-btn:first-child { grid-column: auto; }
-  .code-box .share-btn { padding: 10px 12px; font-size: .86rem; min-height: 44px; }
-  .code-box .share-actions .copy-btn { width: auto; }
-  .code-box .copy-btn { min-height: 44px; padding: 10px 14px; }
-  .code-box .invite-url { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-  .code-box .qr-block { flex-direction: row; align-items: center; text-align: left; gap: 14px; margin-top: 0; }
-  .code-box .qr-img { width: 152px; height: 152px; padding: 6px; }
-  .code-box .qr-block .code-hint { margin: 0; max-width: none; flex: 1; min-width: 0; font-size: .86rem; }
-}
-@media (min-width: 1100px) {
-  .demo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@media (max-width: 420px) {
-  .score-row { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 8px; padding: 10px; }
-  .topbar-inner { padding: 10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); }
-  .code { font-size: 2.2rem; }
-  .question-card { padding: 20px 16px; }
-  .winner-card { padding: 22px 16px; }
-}
-@media (max-width: 360px) {
-  .options { grid-auto-columns: 86%; }
-  .display { font-size: 2rem; }
-  .timer { min-width: 84px; padding: 10px 12px; }
-  .timer strong { font-size: 1.45rem; }
-}
-/* Confirmación de abandono: hoja inferior en móvil, tarjeta centrada en escritorio. */
-.modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(8,7,12,.72); display: flex; align-items: flex-end; justify-content: center; padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
-.modal { background: var(--surface); border: 1px solid var(--line); border-radius: 28px; padding: 24px; width: 100%; max-width: 520px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
-.modal-title { font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.8rem; margin: 0 0 8px; }
-.modal-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
-.cta.danger { background: var(--pink); color: #121018; box-shadow: 5px 5px 0 rgba(255,210,31,.45); }
-@media (min-width: 640px) {
-  .modal-backdrop { align-items: center; }
-  .modal-actions { flex-direction: row; justify-content: flex-end; }
-}
-</style>
 

@@ -1,5 +1,6 @@
 import { createApp, type App as VueApp } from 'vue';
 import './style.css';
+import './app.css';
 import { isAdminPath, isDemoPath, isPrototypePath, migrateLegacyHash, normalizePathname, parseJoinCodeFromPath } from './router';
 
 type AppKind = 'prototype-demo' | 'prototype-lab' | 'real';
