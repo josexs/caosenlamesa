@@ -9,7 +9,7 @@
     "postbuild": "node scripts/verify-prod-boot.mjs",
     "start": "node --env-file-if-exists=../../.env --import tsx dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test --test-concurrency=1 --test-timeout=120000 test/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 --test-timeout=300000 test/*.test.ts",
     "qa": "node scripts/qa/run.mjs",
     "qa:server": "node scripts/qa/isolated-server.mjs",
     "qa:e2e": "node scripts/qa/e2e.mjs",

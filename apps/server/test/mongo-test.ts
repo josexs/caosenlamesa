@@ -8,6 +8,21 @@ import { loadRetentionConfig, type ServerConfig } from '../src/config.ts';
 
 let mongod: MongoMemoryServer | null = null;
 let counter = 0;
+let currentMongodPid: number | undefined;
+let currentKillerPid: number | undefined;
+let exitCleanupRegistered = false;
+
+function registerExitCleanup(): void {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  const killSync = () => {
+    killPid(currentMongodPid);
+    killPid(currentKillerPid);
+  };
+  process.once('exit', killSync);
+  process.once('SIGTERM', () => { killSync(); process.exit(143); });
+  process.once('SIGINT', () => { killSync(); process.exit(130); });
+}
 
 // Limita arranques simultáneos de mongod-memory-server para evitar saturación
 // cuando node --test ejecuta archivos en paralelo (causa hangs/timeouts en CI).
@@ -41,7 +56,11 @@ export async function mongoUri(): Promise<string> {
         mongod = await MongoMemoryServer.create();
         const inst = (mongod as any)?._instanceInfo?.instance;
         const pid = inst?.mongodProcess?.pid;
-        console.error(`[mongo-test] started mongod pid=${pid ?? 'unknown'} cwdPid=${process.pid}`);
+        const kpid = inst?.killerProcess?.pid;
+        currentMongodPid = pid;
+        currentKillerPid = kpid;
+        registerExitCleanup();
+        console.error(`[mongo-test] started mongod pid=${pid ?? 'unknown'} killerPid=${kpid ?? 'unknown'} cwdPid=${process.pid}`);
       }
     } finally {
       releaseMongodStartSlot();
@@ -117,6 +136,8 @@ export async function closeTestMongo(): Promise<void> {
     killPid(killerPid);
     destroyChildStreams(mongodProc);
     destroyChildStreams(killerProc);
+    if (currentMongodPid === mongodPid) currentMongodPid = undefined;
+    if (currentKillerPid === killerPid) currentKillerPid = undefined;
     console.error(`[mongo-test] stopped mongod pid=${mongodPid ?? 'unknown'} killerPid=${killerPid ?? 'unknown'} cwdPid=${process.pid}${timedOut ? ' timedOut' : ''}`);
   }
 }
