@@ -2,17 +2,33 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from '../src/app.ts';
 import type { ServerConfig } from '../src/config.ts';
-import { makeMongoConfig, closeTestMongo } from './mongo-test.ts';
+import { makeMongoConfig, closeTestMongo, publishUnits } from './mongo-test.ts';
+import { connectMongo } from '../src/db/mongo.ts';
+import { MongoStudioStore } from '../src/db/store.ts';
 
-after(async () => { await closeTestMongo(); });
+after(async () => {
+  await closeTestMongo();
+});
 
-async function makeConfig(overrides: Partial<ServerConfig> = {}): Promise<ServerConfig> {
+async function makeConfig(
+  overrides: Partial<ServerConfig> = {},
+): Promise<ServerConfig> {
   const base = await makeMongoConfig();
   return { ...base, ...overrides };
 }
 
 async function setup(overrides: Partial<ServerConfig> = {}) {
   const config = await makeConfig(overrides);
+  const mongo = await connectMongo(config.mongodbUri, config.mongodbDb);
+  try {
+    await publishUnits(new MongoStudioStore(mongo.db), null, {
+      count: 4,
+      answersPerUnit: 6,
+      prefix: 'sock',
+    });
+  } finally {
+    await mongo.close();
+  }
   const built = await buildApp(config);
   const address = await built.app.listen({ host: '127.0.0.1', port: 0 });
   const wsUrl = address.replace('http', 'ws') + '/ws';
@@ -20,7 +36,7 @@ async function setup(overrides: Partial<ServerConfig> = {}) {
 }
 
 async function cleanup(ctx: Awaited<ReturnType<typeof setup>>) {
-  await new Promise(r => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, 30));
   await ctx.app.close();
 }
 
@@ -38,21 +54,43 @@ function connect(wsUrl: string) {
     ws.addEventListener('open', () => resolve());
     ws.addEventListener('error', (e) => reject(e));
   });
-  const nextMessage = (predicate: (m: any) => boolean, timeoutMs = 2000) => new Promise<any>((resolve, reject) => {
-    const found = messages.find(predicate);
-    if (found) return resolve(found);
-    const timer = setTimeout(() => reject(new Error('timeout waiting for message: saw ' + messages.map((m) => m.type).join(','))), timeoutMs);
-    const check = (msg: any) => {
-      if (predicate(msg)) { clearTimeout(timer); resolve(msg); }
-      else waiters.push(check);
-    };
-    waiters.push(check);
-  });
+  const nextMessage = (predicate: (m: any) => boolean, timeoutMs = 2000) =>
+    new Promise<any>((resolve, reject) => {
+      const found = messages.find(predicate);
+      if (found) return resolve(found);
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              'timeout waiting for message: saw ' +
+                messages.map((m) => m.type).join(','),
+            ),
+          ),
+        timeoutMs,
+      );
+      const check = (msg: any) => {
+        if (predicate(msg)) {
+          clearTimeout(timer);
+          resolve(msg);
+        } else waiters.push(check);
+      };
+      waiters.push(check);
+    });
   const send = (msg: any) => ws.send(JSON.stringify(msg));
   const closed = new Promise<{ code: number; reason: string }>((resolve) => {
-    ws.addEventListener('close', (ev: any) => resolve({ code: ev.code, reason: String(ev.reason ?? '') }));
+    ws.addEventListener('close', (ev: any) =>
+      resolve({ code: ev.code, reason: String(ev.reason ?? '') }),
+    );
   });
-  return { ws, messages, open, nextMessage, send, close: () => ws.close(), closed };
+  return {
+    ws,
+    messages,
+    open,
+    nextMessage,
+    send,
+    close: () => ws.close(),
+    closed,
+  };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -61,21 +99,39 @@ test('replaced socket close does not disconnect current session socket', async (
   const ctx = await setup();
   t.after(() => cleanup(ctx));
 
-  const host = connect(ctx.wsUrl); await host.open;
-  host.send({ v: '1.0', type: 'room.create', requestId: 'c1', payload: { alias: 'Ana' } });
+  const host = connect(ctx.wsUrl);
+  await host.open;
+  host.send({
+    v: '1.0',
+    type: 'room.create',
+    requestId: 'c1',
+    payload: { alias: 'Ana' },
+  });
   const created = await host.nextMessage((m) => m.type === 'room.created');
   const code = created.payload.room.code;
 
   // Player B joins (connection A).
-  const bA = connect(ctx.wsUrl); await bA.open;
-  bA.send({ v: '1.0', type: 'room.join', requestId: 'j1', payload: { code, alias: 'Bruno' } });
+  const bA = connect(ctx.wsUrl);
+  await bA.open;
+  bA.send({
+    v: '1.0',
+    type: 'room.join',
+    requestId: 'j1',
+    payload: { code, alias: 'Bruno' },
+  });
   const joined = await bA.nextMessage((m) => m.type === 'room.joined');
   const tokenB = joined.payload.session.sessionToken;
   const playerB = joined.payload.session.playerId;
 
   // Open second connection B with same session (reconnect).
-  const bB = connect(ctx.wsUrl); await bB.open;
-  bB.send({ v: '1.0', type: 'room.reconnect', requestId: 'r1', payload: { roomCode: code, sessionToken: tokenB } });
+  const bB = connect(ctx.wsUrl);
+  await bB.open;
+  bB.send({
+    v: '1.0',
+    type: 'room.reconnect',
+    requestId: 'r1',
+    payload: { roomCode: code, sessionToken: tokenB },
+  });
   const rejoined = await bB.nextMessage((m) => m.type === 'room.joined');
   assert.equal(rejoined.payload.session.playerId, playerB);
 
@@ -87,45 +143,95 @@ test('replaced socket close does not disconnect current session socket', async (
   await sleep(100);
 
   // B must still be connected; host should NOT see a disconnect.
-  const disconnectsSeenByHost = host.messages.filter((m) => m.type === 'room.player_disconnected' && m.payload?.playerId === playerB);
+  const disconnectsSeenByHost = host.messages.filter(
+    (m) =>
+      m.type === 'room.player_disconnected' && m.payload?.playerId === playerB,
+  );
   assert.equal(disconnectsSeenByHost.length, 0);
 
   // State snapshot should show Bruno connected.
-  host.send({ v: '1.0', type: 'room.get_state', requestId: 'gs1', payload: { roomCode: code, sessionToken: created.payload.session.sessionToken } });
-  const state = await host.nextMessage((m) => m.type === 'room.state' && m.requestId === 'gs1');
+  host.send({
+    v: '1.0',
+    type: 'room.get_state',
+    requestId: 'gs1',
+    payload: {
+      roomCode: code,
+      sessionToken: created.payload.session.sessionToken,
+    },
+  });
+  const state = await host.nextMessage(
+    (m) => m.type === 'room.state' && m.requestId === 'gs1',
+  );
   const bruno = state.payload.room.players.find((p: any) => p.id === playerB);
   assert.equal(bruno.connectionStatus, 'connected');
 
   // New socket B should still receive broadcasts.
-  const c = connect(ctx.wsUrl); await c.open;
-  c.send({ v: '1.0', type: 'room.join', requestId: 'j2', payload: { code, alias: 'Carla' } });
+  const c = connect(ctx.wsUrl);
+  await c.open;
+  c.send({
+    v: '1.0',
+    type: 'room.join',
+    requestId: 'j2',
+    payload: { code, alias: 'Carla' },
+  });
   await c.nextMessage((m) => m.type === 'room.joined');
-  const gotJoin = await bB.nextMessage((m) => m.type === 'room.player_joined', 2000);
+  const gotJoin = await bB.nextMessage(
+    (m) => m.type === 'room.player_joined',
+    2000,
+  );
   assert.equal(gotJoin.payload.player.alias, 'Carla');
 
-  host.close(); bB.close(); c.close();
+  host.close();
+  bB.close();
+  c.close();
 });
 
 test('closing the current owning socket marks player disconnected', async (t) => {
   const ctx = await setup();
   t.after(() => cleanup(ctx));
 
-  const host = connect(ctx.wsUrl); await host.open;
-  host.send({ v: '1.0', type: 'room.create', requestId: 'c1', payload: { alias: 'Ana' } });
+  const host = connect(ctx.wsUrl);
+  await host.open;
+  host.send({
+    v: '1.0',
+    type: 'room.create',
+    requestId: 'c1',
+    payload: { alias: 'Ana' },
+  });
   const created = await host.nextMessage((m) => m.type === 'room.created');
   const code = created.payload.room.code;
 
-  const b = connect(ctx.wsUrl); await b.open;
-  b.send({ v: '1.0', type: 'room.join', requestId: 'j1', payload: { code, alias: 'Bruno' } });
+  const b = connect(ctx.wsUrl);
+  await b.open;
+  b.send({
+    v: '1.0',
+    type: 'room.join',
+    requestId: 'j1',
+    payload: { code, alias: 'Bruno' },
+  });
   const joined = await b.nextMessage((m) => m.type === 'room.joined');
   const playerB = joined.payload.session.playerId;
 
   b.close();
-  const disc = await host.nextMessage((m) => m.type === 'room.player_disconnected' && m.payload.playerId === playerB, 2000);
+  const disc = await host.nextMessage(
+    (m) =>
+      m.type === 'room.player_disconnected' && m.payload.playerId === playerB,
+    2000,
+  );
   assert.equal(disc.payload.playerId, playerB);
 
-  host.send({ v: '1.0', type: 'room.get_state', requestId: 'gs1', payload: { roomCode: code, sessionToken: created.payload.session.sessionToken } });
-  const state = await host.nextMessage((m) => m.type === 'room.state' && m.requestId === 'gs1');
+  host.send({
+    v: '1.0',
+    type: 'room.get_state',
+    requestId: 'gs1',
+    payload: {
+      roomCode: code,
+      sessionToken: created.payload.session.sessionToken,
+    },
+  });
+  const state = await host.nextMessage(
+    (m) => m.type === 'room.state' && m.requestId === 'gs1',
+  );
   const bruno = state.payload.room.players.find((p: any) => p.id === playerB);
   assert.equal(bruno.connectionStatus, 'disconnected');
 

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/app.ts';
 import { RoomService } from '../src/services/room-service.ts';
 import { hashId, RoomDiagnostics } from '../src/services/room-diagnostics.ts';
-import { makeMongoConfig, closeTestMongo } from './mongo-test.ts';
+import { makeMongoConfig, closeTestMongo, publishUnits } from './mongo-test.ts';
+import { connectMongo } from '../src/db/mongo.ts';
+import { MongoStudioStore } from '../src/db/store.ts';
 
 after(async () => {
   await closeTestMongo();
@@ -50,6 +52,16 @@ function connect(wsUrl: string) {
 
 test('unión rechazada: el invitado recibe el error y el lobby el aviso sin alias', async (t) => {
   const config = await makeMongoConfig();
+  const mongo = await connectMongo(config.mongodbUri, config.mongodbDb);
+  try {
+    await publishUnits(new MongoStudioStore(mongo.db), null, {
+      count: 4,
+      answersPerUnit: 6,
+      prefix: 'join',
+    });
+  } finally {
+    await mongo.close();
+  }
   const built = await buildApp(config);
   const address = await built.app.listen({ host: '127.0.0.1', port: 0 });
   const wsUrl = address.replace('http', 'ws') + '/ws';

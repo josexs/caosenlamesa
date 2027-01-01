@@ -5,11 +5,38 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildApp } from '../src/app.ts';
 import type { ServerConfig } from '../src/config.ts';
-import { makeMongoConfig, closeTestMongo, openTestStores } from './mongo-test.ts';
+import {
+  makeMongoConfig,
+  closeTestMongo,
+  openTestStores,
+  publishUnits,
+} from './mongo-test.ts';
+import { connectMongo } from '../src/db/mongo.ts';
+import { MongoStudioStore } from '../src/db/store.ts';
 
-after(async () => { await closeTestMongo(); });
+after(async () => {
+  await closeTestMongo();
+});
 
-async function makeConfig(overrides: Partial<ServerConfig> = {}): Promise<ServerConfig> {
+async function seedDecks(config: ServerConfig, prefix = 'rr'): Promise<void> {
+  const mongo = await connectMongo(config.mongodbUri, config.mongodbDb);
+  try {
+    await publishUnits(new MongoStudioStore(mongo.db), null, {
+      count: 4,
+      answersPerUnit: 6,
+      prefix,
+    });
+  } catch (err: any) {
+    // idempotente: si ya estaban sembradas para esta DB, no falla
+    if (!(err && err.code === 11000)) throw err;
+  } finally {
+    await mongo.close();
+  }
+}
+
+async function makeConfig(
+  overrides: Partial<ServerConfig> = {},
+): Promise<ServerConfig> {
   const base = await makeMongoConfig();
   return {
     ...base,
@@ -33,16 +60,28 @@ function connect(wsUrl: string) {
     ws.addEventListener('open', () => resolve());
     ws.addEventListener('error', (e) => reject(e));
   });
-  const nextMessage = (predicate: (m: any) => boolean, timeoutMs = 2000) => new Promise<any>((resolve, reject) => {
-    const found = messages.find(predicate);
-    if (found) return resolve(found);
-    const timer = setTimeout(() => reject(new Error('timeout waiting for message: saw ' + messages.map((m) => m.type).join(','))), timeoutMs);
-    const check = (msg: any) => {
-      if (predicate(msg)) { clearTimeout(timer); resolve(msg); }
-      else waiters.push(check);
-    };
-    waiters.push(check);
-  });
+  const nextMessage = (predicate: (m: any) => boolean, timeoutMs = 2000) =>
+    new Promise<any>((resolve, reject) => {
+      const found = messages.find(predicate);
+      if (found) return resolve(found);
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              'timeout waiting for message: saw ' +
+                messages.map((m) => m.type).join(','),
+            ),
+          ),
+        timeoutMs,
+      );
+      const check = (msg: any) => {
+        if (predicate(msg)) {
+          clearTimeout(timer);
+          resolve(msg);
+        } else waiters.push(check);
+      };
+      waiters.push(check);
+    });
   const send = (msg: any) => ws.send(JSON.stringify(msg));
   return { ws, messages, open, nextMessage, send, close: () => ws.close() };
 }
@@ -56,8 +95,13 @@ test('abrupt crash: orphaned connected sessions are reconciled on startup and ca
 
   // Child process: create room + 3 players, then exit abruptly (no app.close / no WS close handlers).
   const childPath = path.join(dir, 'child.mjs');
-  fs.writeFileSync(childPath, `
+  fs.writeFileSync(
+    childPath,
+    `
     import { buildApp } from ${JSON.stringify(path.resolve(import.meta.dirname, '../src/app.ts'))};
+    import { connectMongo } from ${JSON.stringify(path.resolve(import.meta.dirname, '../src/db/mongo.ts'))};
+    import { MongoStudioStore } from ${JSON.stringify(path.resolve(import.meta.dirname, '../src/db/store.ts'))};
+    import { publishUnits } from ${JSON.stringify(path.resolve(import.meta.dirname, './mongo-test.ts'))};
     const config = {
       host: '127.0.0.1', port: 0, logLevel: 'silent',
       mongodbUri: ${JSON.stringify(base.mongodbUri)}, mongodbDb: ${JSON.stringify(base.mongodbDb)},
@@ -66,6 +110,12 @@ test('abrupt crash: orphaned connected sessions are reconciled on startup and ca
       adminAuth: { cookieName: 'qm_admin', cookieSecure: false, cookieSameSite: 'lax', sessionTtlMs: 43200000, loginMaxAttempts: 10, loginWindowMs: 900000, trustProxy: false },
       retention: { sweepMs: 0, dryRun: true, singleInstance: false, waitingExpireMs: 86400000, expiredPurgeMs: 604800000, finishedPurgeMs: 604800000, matchHistoryRetentionMs: 7776000000, notes: [] },
     };
+    {
+      const mongo = await connectMongo(config.mongodbUri, config.mongodbDb);
+      try { await publishUnits(new MongoStudioStore(mongo.db), null, { count: 4, answersPerUnit: 6, prefix: 'rrc' }); }
+      catch (e) { if (!(e && e.code === 11000)) throw e; }
+      finally { await mongo.close(); }
+    }
     const built = await buildApp(config);
     const addr = await built.app.listen({ host: '127.0.0.1', port: 0 });
     const wsUrl = addr.replace('http', 'ws') + '/ws';
@@ -99,7 +149,8 @@ test('abrupt crash: orphaned connected sessions are reconciled on startup and ca
     console.log(JSON.stringify({ code, tokenA, playerA, tokenB, playerB, tokenC, playerC }));
     // Abrupt termination: no app.close(), no ws.close() -> no disconnect handlers.
     process.exit(0);
-  `);
+  `,
+  );
 
   // No bloquear el event loop del padre: el hijo conecta al mismo
   // mongo-memory-server (proceso aparte) y, con varias migraciones, el
@@ -107,24 +158,38 @@ test('abrupt crash: orphaned connected sessions are reconciled on startup and ca
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const execFileAsync = promisify(execFile);
-  const { stdout: out } = await execFileAsync(process.execPath, ['--import', 'tsx', childPath], {
-    cwd: path.resolve(import.meta.dirname, '../../..'),
-    encoding: 'utf8',
-    timeout: 30000,
-  });
+  const { stdout: out } = await execFileAsync(
+    process.execPath,
+    ['--import', 'tsx', childPath],
+    {
+      cwd: path.resolve(import.meta.dirname, '../../..'),
+      encoding: 'utf8',
+      timeout: 30000,
+    },
+  );
   const line = out.trim().split('\n').filter(Boolean).pop()!;
   const info = JSON.parse(line);
 
   // Restart server on same DB: startup reconciliation must convert orphaned connected sessions.
   const config2: ServerConfig = { ...base };
+  await seedDecks(config2);
   const built2 = await buildApp(config2);
   const addr2 = await built2.app.listen({ host: '127.0.0.1', port: 0 });
   const wsUrl2 = addr2.replace('http', 'ws') + '/ws';
-  t.after(async () => { await built2.app.close(); });
+  t.after(async () => {
+    await built2.app.close();
+  });
 
   // All players should now be disconnected (not left) with fresh reconnect deadlines.
   const room = await built2.roomService.getRoomStateByCode(info.code);
-  assert.deepEqual(room.players.map((p) => [p.id, p.connectionStatus]), [[info.playerA, 'disconnected'], [info.playerB, 'disconnected'], [info.playerC, 'disconnected']]);
+  assert.deepEqual(
+    room.players.map((p) => [p.id, p.connectionStatus]),
+    [
+      [info.playerA, 'disconnected'],
+      [info.playerB, 'disconnected'],
+      [info.playerC, 'disconnected'],
+    ],
+  );
   for (const pid of [info.playerA, info.playerB, info.playerC]) {
     const s = await built2.gameStore.findSessionByPlayerId(pid);
     assert.equal(s?.revokedAt, null);
@@ -134,18 +199,37 @@ test('abrupt crash: orphaned connected sessions are reconciled on startup and ca
   }
 
   // Reconnect with original identity/token works (same playerId).
-  const b2 = connect(wsUrl2); await b2.open;
-  b2.send({ v: '1.0', type: 'room.reconnect', requestId: 'r1', payload: { roomCode: info.code, sessionToken: info.tokenB } });
-  const rejoined = await b2.nextMessage((m: any) => m.type === 'room.joined', 3000);
+  const b2 = connect(wsUrl2);
+  await b2.open;
+  b2.send({
+    v: '1.0',
+    type: 'room.reconnect',
+    requestId: 'r1',
+    payload: { roomCode: info.code, sessionToken: info.tokenB },
+  });
+  const rejoined = await b2.nextMessage(
+    (m: any) => m.type === 'room.joined',
+    3000,
+  );
   assert.equal(rejoined.payload.session.playerId, info.playerB);
   assert.equal(rejoined.payload.room.code, info.code);
 
-  const a2 = connect(wsUrl2); await a2.open;
-  a2.send({ v: '1.0', type: 'room.reconnect', requestId: 'r2', payload: { roomCode: info.code, sessionToken: info.tokenA } });
-  const rejoinedA = await a2.nextMessage((m: any) => m.type === 'room.joined', 3000);
+  const a2 = connect(wsUrl2);
+  await a2.open;
+  a2.send({
+    v: '1.0',
+    type: 'room.reconnect',
+    requestId: 'r2',
+    payload: { roomCode: info.code, sessionToken: info.tokenA },
+  });
+  const rejoinedA = await a2.nextMessage(
+    (m: any) => m.type === 'room.joined',
+    3000,
+  );
   assert.equal(rejoinedA.payload.session.playerId, info.playerA);
 
-  b2.close(); a2.close();
+  b2.close();
+  a2.close();
 });
 
 test('startup reconciliation expires disconnected sessions past deadline and transfers host', async (t) => {
@@ -153,25 +237,41 @@ test('startup reconciliation expires disconnected sessions past deadline and tra
 
   // Phase 1: create room, disconnect host (Ana), keep Bruno connected.
   const config1: ServerConfig = { ...base };
+  await seedDecks(config1);
   const built1 = await buildApp(config1);
   const addr1 = await built1.app.listen({ host: '127.0.0.1', port: 0 });
   const wsUrl1 = addr1.replace('http', 'ws') + '/ws';
 
-  const a = connect(wsUrl1); await a.open;
-  a.send({ v: '1.0', type: 'room.create', requestId: 'c1', payload: { alias: 'Ana' } });
+  const a = connect(wsUrl1);
+  await a.open;
+  a.send({
+    v: '1.0',
+    type: 'room.create',
+    requestId: 'c1',
+    payload: { alias: 'Ana' },
+  });
   const created = await a.nextMessage((m) => m.type === 'room.created');
   const code = created.payload.room.code;
   const tokenA = created.payload.session.sessionToken;
   const playerA = created.payload.session.playerId;
 
-  const b = connect(wsUrl1); await b.open;
-  b.send({ v: '1.0', type: 'room.join', requestId: 'j1', payload: { code, alias: 'Bruno' } });
+  const b = connect(wsUrl1);
+  await b.open;
+  b.send({
+    v: '1.0',
+    type: 'room.join',
+    requestId: 'j1',
+    payload: { code, alias: 'Bruno' },
+  });
   const joinedB = await b.nextMessage((m) => m.type === 'room.joined');
   const playerB = joinedB.payload.session.playerId;
 
   // Disconnect Ana (host). Bruno stays connected.
   a.close();
-  await b.nextMessage((m) => m.type === 'room.player_disconnected' && m.payload.playerId === playerA);
+  await b.nextMessage(
+    (m) =>
+      m.type === 'room.player_disconnected' && m.payload.playerId === playerA,
+  );
   await sleep(50);
 
   // Simulate server restart while Ana was disconnected: close server.
@@ -181,16 +281,23 @@ test('startup reconciliation expires disconnected sessions past deadline and tra
 
   // Make Ana's disconnected session expired (deadline passed).
   const direct = await openTestStores(base.mongodbUri, base.mongodbDb);
-  t.after(async () => { await direct.mongo.close(); });
+  t.after(async () => {
+    await direct.mongo.close();
+  });
   const anaSession = await direct.gameStore.findSessionByPlayerId(playerA);
-  await direct.gameStore.updateSession(anaSession!._id, { expiresAt: '2000-01-01T00:00:00.000Z' });
+  await direct.gameStore.updateSession(anaSession!._id, {
+    expiresAt: '2000-01-01T00:00:00.000Z',
+  });
   // Bruno was connected at crash time; startup reconciliation should convert it to disconnected with fresh window.
   // We'll also expire Bruno to test empty-room expiry in a second scenario.
 
   // Phase 2: restart server. Startup reconciliation should expire Ana and transfer host to Bruno.
   const config2: ServerConfig = { ...base };
+  await seedDecks(config2);
   const built2 = await buildApp(config2);
-  t.after(async () => { await built2.app.close(); });
+  t.after(async () => {
+    await built2.app.close();
+  });
 
   const room = await built2.roomService.getRoomStateByCode(code);
   const ana = room.players.find((p) => p.id === playerA);
@@ -214,12 +321,19 @@ test('startup reconciliation expires empty room after last player expires', asyn
   const base = await makeConfig();
 
   const config1: ServerConfig = { ...base };
+  await seedDecks(config1);
   const built1 = await buildApp(config1);
   const addr1 = await built1.app.listen({ host: '127.0.0.1', port: 0 });
   const wsUrl1 = addr1.replace('http', 'ws') + '/ws';
 
-  const a = connect(wsUrl1); await a.open;
-  a.send({ v: '1.0', type: 'room.create', requestId: 'c1', payload: { alias: 'Ana' } });
+  const a = connect(wsUrl1);
+  await a.open;
+  a.send({
+    v: '1.0',
+    type: 'room.create',
+    requestId: 'c1',
+    payload: { alias: 'Ana' },
+  });
   const created = await a.nextMessage((m) => m.type === 'room.created');
   const code = created.payload.room.code;
   const playerA = created.payload.session.playerId;
@@ -230,15 +344,24 @@ test('startup reconciliation expires empty room after last player expires', asyn
 
   // Expire the disconnected session.
   const direct = await openTestStores(base.mongodbUri, base.mongodbDb);
-  t.after(async () => { await direct.mongo.close(); });
+  t.after(async () => {
+    await direct.mongo.close();
+  });
   const s = await direct.gameStore.findSessionByPlayerId(playerA);
-  await direct.gameStore.updateSession(s!._id, { expiresAt: '2000-01-01T00:00:00.000Z' });
+  await direct.gameStore.updateSession(s!._id, {
+    expiresAt: '2000-01-01T00:00:00.000Z',
+  });
 
   const config2: ServerConfig = { ...base };
+  await seedDecks(config2);
   const built2 = await buildApp(config2);
-  t.after(async () => { await built2.app.close(); });
+  t.after(async () => {
+    await built2.app.close();
+  });
 
-  const room = await built2.roomService.getRoomStateByCode(code).catch(() => null);
+  const room = await built2.roomService
+    .getRoomStateByCode(code)
+    .catch(() => null);
   // La sala expirada puede seguir existiendo con status expired y sin jugadores.
   assert.ok(room);
   assert.equal(room!.status, 'expired');
@@ -252,12 +375,19 @@ test('reconciliation is idempotent', async (t) => {
   const base = await makeConfig();
 
   const config1: ServerConfig = { ...base };
+  await seedDecks(config1);
   const built1 = await buildApp(config1);
   const addr1 = await built1.app.listen({ host: '127.0.0.1', port: 0 });
   const wsUrl1 = addr1.replace('http', 'ws') + '/ws';
 
-  const a = connect(wsUrl1); await a.open;
-  a.send({ v: '1.0', type: 'room.create', requestId: 'c1', payload: { alias: 'Ana' } });
+  const a = connect(wsUrl1);
+  await a.open;
+  a.send({
+    v: '1.0',
+    type: 'room.create',
+    requestId: 'c1',
+    payload: { alias: 'Ana' },
+  });
   const created = await a.nextMessage((m) => m.type === 'room.created');
   const code = created.payload.room.code;
   const playerA = created.payload.session.playerId;
@@ -266,16 +396,27 @@ test('reconciliation is idempotent', async (t) => {
   await built1.app.close();
 
   const direct = await openTestStores(base.mongodbUri, base.mongodbDb);
-  t.after(async () => { await direct.mongo.close(); });
+  t.after(async () => {
+    await direct.mongo.close();
+  });
   const s = await direct.gameStore.findSessionByPlayerId(playerA);
-  await direct.gameStore.updateSession(s!._id, { expiresAt: '2000-01-01T00:00:00.000Z' });
+  await direct.gameStore.updateSession(s!._id, {
+    expiresAt: '2000-01-01T00:00:00.000Z',
+  });
 
   const config2: ServerConfig = { ...base };
+  await seedDecks(config2);
   const built2 = await buildApp(config2);
-  t.after(async () => { await built2.app.close(); });
+  t.after(async () => {
+    await built2.app.close();
+  });
 
-  const first = await built2.roomService.reconcileExpiredSessions('2099-01-01T00:00:00.000Z');
-  const second = await built2.roomService.reconcileExpiredSessions('2099-01-01T00:00:00.000Z');
+  const first = await built2.roomService.reconcileExpiredSessions(
+    '2099-01-01T00:00:00.000Z',
+  );
+  const second = await built2.roomService.reconcileExpiredSessions(
+    '2099-01-01T00:00:00.000Z',
+  );
   assert.equal(first.length, 0); // already reconciled on startup
   assert.equal(second.length, 0);
 
