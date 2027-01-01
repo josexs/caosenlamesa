@@ -17,6 +17,72 @@ export const JOIN_TIMEOUT_MS = 10_000;
 export const JOIN_TIMEOUT_MESSAGE =
   'No se pudo contactar con la sala. Comprueba tu conexión e inténtalo de nuevo.';
 
+/**
+ * Límite de la vista de entrada explícita ("Entrando…"). Es mayor que el
+ * timeout de restauración tras un envío (10 s) porque incluye el transporte y
+ * la respuesta del servidor; agotarlo no se confunde con una sesión inválida.
+ */
+export const JOIN_WAIT_TIMEOUT_MS = 20_000;
+
+/** Mensaje exacto acordado para no poder entrar en 20 s. */
+export const JOIN_WAIT_MESSAGE =
+  'No hemos podido entrar. Revisa tu conexión e inténtalo otra vez.';
+
+export function isJoinWaitTimeoutMessage(message: string | null | undefined): boolean {
+  return message === JOIN_WAIT_MESSAGE;
+}
+
+export interface JoinWaiter {
+  /** Arma (o rearma) el límite; el callback se ejecuta como máximo una vez. */
+  start(onExpire: () => void): void;
+  /** Cancela cualquier límite pendiente. */
+  cancel(): void;
+  /** True si el límite ya disparó (informativo para tests/estado). */
+  readonly expired: boolean;
+}
+
+export interface JoinWaiterOptions {
+  timeoutMs?: number;
+  setTimer: (callback: () => void, ms: number) => number;
+  clearTimer: (id: number) => void;
+}
+
+/**
+ * Timeout de una entrada explícita, con cancelación real: si la entrada se
+ * confirma, falla con un error del servidor o el usuario cancela, el timer se
+ * descarta y no puede pintar un timeout tardío sobre un estado nuevo.
+ */
+export function createJoinWaiter(opts: JoinWaiterOptions): JoinWaiter {
+  const timeoutMs = opts.timeoutMs ?? JOIN_WAIT_TIMEOUT_MS;
+  let timer: number | null = null;
+  let fired = false;
+  let onExpire: (() => void) | null = null;
+
+  return {
+    start(callback) {
+      if (timer !== null) opts.clearTimer(timer);
+      timer = null;
+      fired = false;
+      onExpire = callback;
+      timer = opts.setTimer(() => {
+        timer = null;
+        fired = true;
+        const callbackToRun = onExpire;
+        onExpire = null;
+        callbackToRun?.();
+      }, timeoutMs);
+    },
+    cancel() {
+      if (timer !== null) opts.clearTimer(timer);
+      timer = null;
+      onExpire = null;
+    },
+    get expired() {
+      return fired;
+    },
+  };
+}
+
 export const STALE_RESTORE_NOTICE =
   'Tu sesión anterior ya no es válida. Crea una sala o únete con un código.';
 
