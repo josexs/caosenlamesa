@@ -1416,6 +1416,7 @@ async function createRoom() {
         // Legado (Fase G): el motor ignora handSize; se conserva por compatibilidad.
         handSize: 7,
         answerSeconds: Number(form.answerSeconds), voteSeconds: Number(form.voteSeconds),
+        resultsSeconds: 15,
         mode: createMode.value, adultHostConfirmed: createMode.value === 'adult' ? true : false,
       },
     },
