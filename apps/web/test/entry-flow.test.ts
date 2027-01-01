@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   JOIN_TIMEOUT_MESSAGE,
   JOIN_TIMEOUT_MS,
+  JOIN_WAIT_MESSAGE,
+  JOIN_WAIT_TIMEOUT_MS,
   MATCH_FINISHED_NOTICE,
   ROOM_EXPIRED_NOTICE,
   RESTORE_TRANSPORT_WAIT_MS,
@@ -11,10 +13,12 @@ import {
   canShowMatchNotice,
   classifyEntrySuccess,
   classifyRoomError,
+  createJoinWaiter,
   createPendingRestore,
   createSessionRequestLog,
   decideErrorResponse,
   deadRoomEntryOutcome,
+  isJoinWaitTimeoutMessage,
   isLateRestoreResponse,
   isRestoreExpired,
   isRestoreDetached,
@@ -191,6 +195,58 @@ test('cancelación seguida de respuesta tardía: se ignora y no altera la UI', (
 test('timeout: constante razonable y mensaje accionable', () => {
   assert.equal(JOIN_TIMEOUT_MS, 10_000);
   assert.ok(JOIN_TIMEOUT_MESSAGE.includes('inténtalo de nuevo'));
+});
+
+test('timeout de entrada: 20 s y mensaje exacto (CAOS-15)', () => {
+  assert.equal(JOIN_WAIT_TIMEOUT_MS, 20_000);
+  assert.equal(
+    JOIN_WAIT_MESSAGE,
+    'No hemos podido entrar. Revisa tu conexión e inténtalo otra vez.',
+  );
+  assert.equal(isJoinWaitTimeoutMessage(JOIN_WAIT_MESSAGE), true);
+  assert.equal(isJoinWaitTimeoutMessage(JOIN_TIMEOUT_MESSAGE), false);
+  assert.equal(isJoinWaitTimeoutMessage(null), false);
+});
+
+test('waiter de entrada: dispara una vez, se cancela y se puede rearmar', () => {
+  let timer: (() => void) | null = null;
+  let cleared = 0;
+  const waiter = createJoinWaiter({
+    timeoutMs: 20_000,
+    setTimer: (callback, ms) => {
+      assert.equal(ms, 20_000);
+      // El timer se autodeshara tras disparar: una segunda llamada no es un
+      // segundo timeout (el waiter también lo garantiza).
+      timer = () => {
+        const fire = callback;
+        timer = null;
+        fire();
+      };
+      return 7;
+    },
+    clearTimer: () => {
+      cleared += 1;
+      timer = null;
+    },
+  });
+
+  let expired = 0;
+  waiter.start(() => { expired += 1; });
+  assert.equal(expired, 0);
+
+  waiter.cancel();
+  assert.equal(cleared, 1);
+
+  // Rearmado: el callback anterior no puede dispararse después del cancel.
+  waiter.start(() => { expired += 1; });
+  assert.equal(waiter.expired, false);
+  const fireTimer = timer as (() => void) | null;
+  fireTimer?.();
+  assert.equal(expired, 1);
+  const fireTimer2 = timer as (() => void) | null;
+  fireTimer2?.();
+  assert.equal(expired, 1, 'el timeout solo debe disparar una vez');
+  assert.equal(waiter.expired, true);
 });
 
 test('reintento después de un error: el nuevo intento vuelve a correlacionar', () => {

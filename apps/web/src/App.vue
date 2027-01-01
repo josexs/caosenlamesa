@@ -13,7 +13,6 @@ import {
   bootFailureMessage,
   createBackendBoot,
   createWarmup,
-  decideEntryAction,
   decideGameResume,
   readDeckCache,
   reconnectResync,
@@ -26,15 +25,19 @@ import BrandMark from './components/BrandMark.vue';
 import {
   JOIN_TIMEOUT_MESSAGE,
   JOIN_TIMEOUT_MS,
+  JOIN_WAIT_MESSAGE,
+  JOIN_WAIT_TIMEOUT_MS,
   MATCH_FINISHED_NOTICE,
   RESTORE_TRANSPORT_WAIT_MS,
   canShowMatchNotice,
   classifyEntrySuccess,
   classifyRoomError,
+  createJoinWaiter,
   createPendingRestore,
   deadRoomEntryOutcome,
   decideErrorResponse,
   isCreateError,
+  isJoinWaitTimeoutMessage,
   isRestoreDetached,
   isSessionCleanupCode,
   isStaleTransportError,
@@ -265,8 +268,14 @@ const restoreOffer = ref<{ roomCode: string; alias: string } | null>(null);
 let restoreAttempted = false;
 const pendingRestoreRequestId = ref<string | null>(null);
 const pendingJoinRequestId = ref<string | null>(null);
+const timedOutJoinRequestIds = new Set<string>();
 const ignoredEntryRequestIds = new Set<string>();
-let joinTimer: number | null = null;
+// Timeout de la vista "Entrando…": 20 s con cancelación real (se descarta al
+// confirmar, al error, al cancelar o al salir de la vista).
+const joinWait = createJoinWaiter({
+  setTimer: (callback, ms) => window.setTimeout(callback, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
 let restoreTimer: number | null = null;
 // Restauración de sesión: un único intento lógico con un único requestId.
 // El primer envío puede perderse estando offline (cold start): se reintenta
@@ -307,8 +316,11 @@ const showTabConflict = computed(() =>
   !tabConflictDismissed.value && (tabState.value.role === 'conflict' || tabState.value.replaced),
 );
 
-function clearJoinTimer() {
-  if (joinTimer !== null) { window.clearTimeout(joinTimer); joinTimer = null; }
+function clearJoinWait() {
+  joinWait.cancel();
+}
+function armJoinWait(onExpire: () => void) {
+  joinWait.start(onExpire);
 }
 function clearRestoreTimer() {
   if (restoreTimer !== null) { window.clearTimeout(restoreTimer); restoreTimer = null; }
@@ -467,6 +479,7 @@ function handleTerminalRoom(status: string) {
   });
   // Idempotente: la primera limpieza deja `me` a null y los broadcasts
   // repetidos se descartan al principio del handler.
+  cancelPendingJoinWork();
   clearSession();
   room.value = null; match.value = null;
   loading.value = false; error.value = null;
@@ -582,6 +595,7 @@ function applyInviteLocation(): boolean {
 }
 
 const isHost = computed(() => !!room.value && !!me.value && room.value.hostPlayerId === me.value.playerId);
+const joinWaitTimedOut = computed(() => isJoinWaitTimeoutMessage(error.value));
 const connectedPlayers = computed(() => room.value?.players.filter((p) => p.connectionStatus === 'connected') ?? []);
 const effectiveDeckInfo = computed(() => resolveDeckInfo(deckInfo.value, localStorage));
 const deckForMode = computed(() => effectiveDeckInfo.value.find((d) => d.mode === createMode.value) ?? null);
@@ -786,7 +800,7 @@ socket.on((msg) => {
     const incomingRequestId = (msg as { requestId?: unknown }).requestId;
     // Clasifica por requestId: ignorados/consumidos, entrada en curso,
     // restauración vigente o respuesta tardía de un intento anterior.
-    const successKind = classifyEntrySuccess({
+    let successKind = classifyEntrySuccess({
       incomingRequestId,
       ignored: ignoredEntryRequestIds,
       consumed: consumedEntryResponseIds,
@@ -796,6 +810,17 @@ socket.on((msg) => {
       restoreRequestId: pendingRestoreRequestId.value,
       pendingRebindRequestId: pendingRebindRequestId.value,
     });
+    // Un join que agotó el timeout local pero el servidor confirmó tarde se
+    // acepta como entrada real solo si no hay un nuevo intento en curso.
+    if (successKind !== 'ignored' && typeof incomingRequestId === 'string' && timedOutJoinRequestIds.has(incomingRequestId)) {
+      if (pendingJoinRequestId.value === null && pendingCreateRequestId.value === null) {
+        successKind = 'entry';
+      } else {
+        ignoredEntryRequestIds.add(incomingRequestId);
+        successKind = 'ignored';
+      }
+      timedOutJoinRequestIds.delete(incomingRequestId);
+    }
     if (successKind === 'ignored' || successKind === 'late') return;
     if (successKind === 'restore' && (pendingJoinRequestId.value || pendingCreateRequestId.value)) {
       // La entrada explícita en curso prevalece: no liquidarla ni usurparla.
@@ -807,7 +832,7 @@ socket.on((msg) => {
     const preserveDraft =
       successKind === 'restore' && shouldPreserveDraftOnEntry(me.value !== null, restoringSession.value);
     // Entry confirmed by the server: it owns `me`. Drop any pending entry state.
-    clearJoinTimer();
+    clearJoinWait();
     pendingJoinRequestId.value = null;
     clearCreateTimer();
     pendingCreateRequestId.value = null;
@@ -1037,7 +1062,7 @@ socket.on((msg) => {
     if (outcome.kind === 'join-failed') {
       // Leave "Entrando..." immediately. Never touch a valid session here:
       // the failed join never created one (`me` is only set on success).
-      clearJoinTimer();
+      clearJoinWait();
       pendingJoinRequestId.value = null;
       loading.value = false; actionLoading.value = false;
       const msgText = errorText(code, msg.payload?.message);
@@ -1235,6 +1260,9 @@ function enterAsAnotherIdentity() {
   setRestoreDetached(sessionStorage, true);
   restoreOffer.value = null;
   restoreAttempted = false;
+  // No dejar timers/intentos de entrada vivos al cambiar de identidad.
+  cancelPendingJoinWork();
+  dropPendingCreate();
   socket.close();
   me.value = null; room.value = null; match.value = null;
   tabConflictDismissed.value = true;
@@ -1333,7 +1361,7 @@ onUnmounted(() => {
   releaseZoomLock = null;
   window.removeEventListener('popstate', onRoomBackGuard);
   gameResources.dispose();
-  clearJoinTimer();
+  clearJoinWait();
   clearRestoreTimer();
   clearCreateTimer();
 });
@@ -1377,21 +1405,17 @@ async function createRoom() {
   if (bootPhase.value !== 'ready' || !connected.value) {
     pendingEntry.value = 'create';
     error.value = null;
-    return;
-  }
-  // Single gate: offline → message (never send into the void), busy →
-  // silent ignore (room.create is not idempotent: no auto-retry, no queue).
-  const gate = decideEntryAction(socket.connected, loading.value);
-  if (!gate.ok) {
-    if (!gate.silent) error.value = gate.message;
+    if (!connected.value) void ensureSocket();
     return;
   }
   if (createMode.value === 'adult' && !createAdultConfirmed.value) {
     error.value = 'Confirma que la partida es para mayores de 18.';
     return;
   }
-  // Exclusividad de sesión entre pestañas antes de gastar un requestId.
-  if (!(await claimTabForSession())) return;
+  // Identidad nueva explícita: si esta pestaña se desvinculó ("Entrar como
+  // otro"), no debe quedar bloqueada por el lock de la sesión compartida.
+  // En el resto de casos se mantiene la exclusividad entre pestañas.
+  if (!isRestoreDetached(sessionStorage) && !(await claimTabForSession())) return;
   // Clamp to what the units can actually offer (server re-validates with a clear error).
   if (form.rounds > maxRounds.value) form.rounds = maxRounds.value;
   error.value = null; loading.value = true;
@@ -1428,61 +1452,88 @@ async function createRoom() {
     error.value = OFFLINE_ACTION_MESSAGE;
   }
 }
-async function joinRoom() {
-  if (!form.code.trim() || !form.alias.trim() || loading.value) return;
-  if (bootPhase.value !== 'ready' || !connected.value) {
-    pendingEntry.value = 'join';
-    error.value = null;
-    return;
-  }
-  // Same gate as create: offline → message before switching views, busy →
-  // silent ignore. room.join is not idempotent either: no auto-retry.
-  const gate = decideEntryAction(socket.connected, loading.value);
-  if (!gate.ok) {
-    if (!gate.silent) error.value = gate.message;
-    return;
-  }
-  if (!form.code.trim() || !form.alias.trim()) return;
-  if (!(await claimTabForSession())) return;
-  error.value = null; loading.value = true; view.value = 'join';
+function startJoinAttempt() {
+  error.value = null;
+  loading.value = true;
+  actionLoading.value = false;
+  view.value = 'join';
   const rid = reqId();
   pendingJoinRequestId.value = rid;
-  clearJoinTimer();
-  // No response (server down, timeout): never leave the user stuck in "Entrando...".
-  joinTimer = window.setTimeout(() => {
-    if (pendingJoinRequestId.value === rid && view.value === 'join') {
-      ignoredEntryRequestIds.add(rid);
-      pendingJoinRequestId.value = null;
-      joinTimer = null;
-      loading.value = false;
-      error.value = JOIN_TIMEOUT_MESSAGE;
-      view.value = 'home';
-    }
-  }, JOIN_TIMEOUT_MS);
+  clearJoinWait();
+  // 20 s máximo de la vista "Entrando…". Sin veredicto se muestra el mensaje
+  // exacto y se permite reintentar. Si el servidor confirma tarde, se acepta
+  // (no se duplica la entrada: el rid sigue siendo único).
+  armJoinWait(() => {
+    if (pendingJoinRequestId.value !== rid) return;
+    timedOutJoinRequestIds.add(rid);
+    pendingJoinRequestId.value = null;
+    loading.value = false;
+    actionLoading.value = false;
+    error.value = JOIN_WAIT_MESSAGE;
+  });
   cancelPendingRestoreForEntry();
   const sent = socket.send({
     v: '1.0', type: 'room.join', requestId: rid,
     payload: { code: form.code.trim().toUpperCase(), alias: form.alias, adultAccepted: joinAdultAccepted.value },
   });
   if (!sent) {
-    // Lost the race between the gate and the send: back out cleanly.
-    clearJoinTimer();
+    // El transporte se cortó entre la comprobación y el envío: no dejar
+    // "Entrando…" ni duplicar. Se reintenta cuando haya transporte de nuevo.
+    clearJoinWait();
     ignoredEntryRequestIds.add(rid);
     pendingJoinRequestId.value = null;
     loading.value = false;
-    error.value = OFFLINE_ACTION_MESSAGE;
-    view.value = 'home';
+    pendingEntry.value = 'join';
+    void ensureSocket();
   }
 }
-function cancelJoin() {
-  // Cancel cleanly: late answers to this attempt must never alter the UI.
+
+async function joinRoom() {
+  if (!form.code.trim() || !form.alias.trim() || loading.value) return;
+  if (bootPhase.value !== 'ready' || !connected.value) {
+    pendingEntry.value = 'join';
+    error.value = null;
+    if (!connected.value) void ensureSocket();
+    return;
+  }
+  // Identidad nueva explícita: si esta pestaña se desvinculó ("Entrar como
+  // otro"), no debe quedar bloqueada por el lock de la sesión compartida.
+  // En el resto de casos se mantiene la exclusividad entre pestañas.
+  if (!isRestoreDetached(sessionStorage) && !(await claimTabForSession())) return;
+  startJoinAttempt();
+}
+
+/** Cancela un intento de entrada en curso y su timer; no cambia de vista. */
+function cancelPendingJoinWork() {
+  clearJoinWait();
   if (pendingJoinRequestId.value) ignoredEntryRequestIds.add(pendingJoinRequestId.value);
   pendingJoinRequestId.value = null;
-  clearJoinTimer();
-  loading.value = false; error.value = null;
+  loading.value = false;
+  actionLoading.value = false;
+}
+
+function cancelJoin() {
+  // Cancel cleanly: late answers to this attempt must never alter the UI.
+  cancelPendingJoinWork();
+  error.value = null;
   view.value = joinFromInvite.value && form.code.trim() ? 'joinInvite' : 'home';
 }
+
+async function retryJoin() {
+  if (loading.value || pendingJoinRequestId.value) return;
+  if (!form.code.trim() || !form.alias.trim()) return;
+  if (bootPhase.value !== 'ready' || !connected.value) {
+    pendingEntry.value = 'join';
+    error.value = null;
+    if (!connected.value) void ensureSocket();
+    return;
+  }
+  if (!isRestoreDetached(sessionStorage) && !(await claimTabForSession())) return;
+  startJoinAttempt();
+}
+
 function cancelPendingEntry() {
+  cancelPendingJoinWork();
   pendingEntry.value = null;
 }
 // Ejecuta la intención encolada una sola vez cuando el backend ya responde y
@@ -1496,7 +1547,15 @@ watch([bootPhase, connected, loading], ([phase, online, busy]) => {
 });
 watch(view, (current) => {
   if (pendingEntry.value === 'create' && current !== 'create') pendingEntry.value = null;
-  if (pendingEntry.value === 'join' && current !== 'home') pendingEntry.value = null;
+  // Una entrada encolada sigue viva en home, joinInvite y join; se cancela
+  // solo si el usuario va a otra vista (create, admin, etc.).
+  if (pendingEntry.value === 'join'
+    && current !== 'home' && current !== 'joinInvite' && current !== 'join') {
+    pendingEntry.value = null;
+  }
+  // Salir de "Entrando…" con una entrada en vuelo: cancela el intento y su
+  // timer para que no pueda pintar un timeout tardío sobre el nuevo estado.
+  if (current !== 'join' && pendingJoinRequestId.value !== null) cancelPendingJoinWork();
 });
 watch([() => form.code, () => form.alias], () => {
   if (pendingEntry.value === 'join' && (!form.code.trim() || !form.alias.trim())) pendingEntry.value = null;
@@ -1548,6 +1607,10 @@ watch(view, (v) => {
   else clearRoomHistoryGuard();
 });
 function leaveRoom() {
+  // Si algo de entrada quedara en vuelo (raro al salir de una sala), no dejar
+  // su timer ni su requestId para una respuesta tardía.
+  cancelPendingJoinWork();
+  dropPendingCreate();
   if (me.value) {
     sendSessionRequest({ v: '1.0', type: 'room.leave', requestId: reqId(), payload: { roomCode: me.value.roomCode, sessionToken: me.value.sessionToken } });
   }
@@ -1565,7 +1628,6 @@ function leaveRoom() {
   restoreAttempted = false;
   clearSession();
   error.value = null;
-  dropPendingCreate();
   room.value = null;
   match.value = null;
   lastRoundIndex.value = -1;
@@ -1822,11 +1884,12 @@ const ui = reactiveRefs({
   pendingVotersList, myRevealedAnswerId, isVotingOwnAnswer, canSubmit, responseRemainingMs, voteRemainingMs, resultsRemainingMs, isFinalRound,
   bootErrorCode, bootAttempts, leaveCancelButton, leaveConfirmButton, leave,
   inviteUrl, inviteText, whatsappUrl, qrDataUrl, canNativeShare,
-  goHome, goCreate, goCreateMode, goDemo, leaveJoinInvite, joinRoom, createRoom, cancelJoin, cancelPendingEntry,
+  goHome, goCreate, goCreateMode, goDemo, leaveJoinInvite, joinRoom, createRoom, cancelJoin, retryJoin, cancelPendingEntry,
   retryConnection, resumeOfferedSession, discardOfferedSession, useThisTab, enterAsAnotherIdentity,
   copyCode, copyInviteLink, shareInvite, startMatch, startEditConfig, saveConfig, cancelEditConfig, setDraftMode,
   acceptAdultInLobby, sendAnswer, sendVote, requestRematch, shareResultImage, refreshMatch, sendRating, queryMyRating,
   joinNames, leaveOpen, leaveBusy,
+  joinWaitTimedOut,
 });
 </script>
 
@@ -1845,7 +1908,10 @@ const ui = reactiveRefs({
       </div>
     </header>
 
-    <p v-if="ui.error" class="banner error-banner" role="alert">{{ ui.error }} <button class="link-btn" @click="ui.error = null">cerrar</button></p>
+    <p v-if="ui.error" class="banner error-banner" role="alert">{{ ui.error }}
+      <button v-if="ui.joinWaitTimedOut" class="link-btn" @click="ui.retryJoin()">Reintentar</button>
+      <button class="link-btn" @click="ui.error = null">cerrar</button>
+    </p>
     <p v-else-if="ui.bootPhase === 'failed'" class="banner error-banner" role="alert">{{ ui.bootErrorCode ? bootFailureMessage(ui.bootErrorCode) : FAILED_MESSAGE }} <button class="link-btn" @click="ui.retryConnection">Reintentar ahora</button></p>
     <p v-else-if="ui.bootPhase === 'waking'" class="banner info-banner" role="status" aria-live="polite">{{ WAKING_MESSAGE }}<span v-if="ui.bootAttempts > 1" class="diag-code"> (intento {{ ui.bootAttempts }}…)</span><span v-if="ui.bootErrorCode" class="diag-code"> ({{ ui.bootErrorCode }})</span> <button class="link-btn" type="button" @click="ui.retryConnection">Reintentar ahora</button></p>
     <p v-else-if="!ui.connected && !ui.showTabConflict && ui.bootPhase !== 'connecting'" class="banner warn-banner" role="status">Sin conexión con el servidor. Reintentando…</p>

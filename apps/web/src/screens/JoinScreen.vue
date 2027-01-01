@@ -35,11 +35,13 @@ defineProps<{ ui: any }>();
       <button class="back" @click="ui.cancelJoin()">← Volver</button>
       <div class="section-head narrow">
         <p class="eyebrow">Unirse</p>
-        <h1 class="display">Entrando…</h1>
-        <p class="lede">Conectando con la sala {{ ui.form.code.toUpperCase() }}.</p>
+        <h1 class="display">{{ ui.joinWaitTimedOut ? 'No se ha podido entrar.' : 'Entrando…' }}</h1>
+        <p class="lede">{{ ui.joinWaitTimedOut ? 'Comprueba tu conexión y reintenta. La sala sigue igual.' : `Conectando con la sala ${ui.form.code.toUpperCase()}.` }}</p>
       </div>
-      <div class="panel"><p class="muted-note">Si la sala es de modo Adulto, tu aceptación +18 ya viaja con la solicitud.</p>
-        <button class="cta ghost" @click="ui.cancelJoin()">Cancelar</button>
+      <div class="panel">
+        <p v-if="!ui.joinWaitTimedOut" class="muted-note">Si la sala es de modo Adulto, tu aceptación +18 ya viaja con la solicitud.</p>
+        <button v-if="ui.joinWaitTimedOut" class="cta ghost" @click="ui.retryJoin()">Reintentar</button>
+        <button v-else class="cta ghost" @click="ui.cancelJoin()">Cancelar</button>
       </div>
     </main>
 
