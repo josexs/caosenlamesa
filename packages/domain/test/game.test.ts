@@ -20,8 +20,10 @@ import {
   revealAnswers,
   startMatch,
   submitAnswer,
+  pickChaosMutator,
   type MatchState,
   type QuestionCard,
+  type RoundMutator,
 } from '../src/index.ts';
 
 const rng = () => 0.1; // deterministic
@@ -655,4 +657,90 @@ test('snapshot del mazo: sin cola (partidas antiguas) se usa la pregunta del ser
   s = resolveRound(closeVotes(s, { nowMs: 3000 }), { nowMs: 3000 });
   s = advanceRound(s, { nowMs: 9000, question: other });
   assert.equal(s.rounds[1]!.question.id, 'q-otra');
+});
+
+
+// --- CAOS-9: mutadores de modo Caos ---
+
+function startedChaos(mutator: RoundMutator | null, question: QuestionCard = questionHybrid): MatchState {
+  return startMatch(makeMatch({ mode: 'chaos' }), { nowMs: 1000, question, mutator, rng });
+}
+
+test('mutador surprise_x2 duplica los puntos de la respuesta ganadora', () => {
+  const q: QuestionCard = { ...questionHybrid, mode: 'chaos' };
+  let s = startedChaos('surprise_x2', q);
+  s = submitAnswer(s, { playerId: 'p1', nowMs: 1200, kind: 'card', cardId: q.answers[0]!.id });
+  s = submitAnswer(s, { playerId: 'p2', nowMs: 1200, kind: 'card', cardId: q.answers[1]!.id });
+  s = submitAnswer(s, { playerId: 'p3', nowMs: 1200, kind: 'card', cardId: q.answers[2]!.id });
+  s = closeResponses(s, { nowMs: 2000 });
+  s = revealAnswers(s, { nowMs: 2000, rng, anonymousIdFactory: (i) => `a-${i}` });
+  const round = s.rounds[0]!;
+  const targetForP1 = Object.entries(round.anonymousToPlayerId).find(([, pid]) => pid === 'p1')![0];
+  // p2 y p3 votan la respuesta de p1; p1 vota a p2 (no puede votarse a sí misma)
+  const targetForP2 = Object.entries(round.anonymousToPlayerId).find(([, pid]) => pid === 'p2')![0];
+  s = castVote(s, { voterPlayerId: 'p2', anonymousAnswerId: targetForP1, nowMs: 3000 });
+  s = castVote(s, { voterPlayerId: 'p3', anonymousAnswerId: targetForP1, nowMs: 3000 });
+  s = castVote(s, { voterPlayerId: 'p1', anonymousAnswerId: targetForP2, nowMs: 3000 });
+  s = closeVotes(s, { nowMs: 4000 });
+  s = resolveRound(s, { nowMs: 4000 });
+  const result = s.rounds[0]!.result!;
+  assert.equal(result.pointsByPlayerId['p1'], 6);
+  assert.equal(result.pointsByPlayerId['p2'], 0);
+  assert.equal(result.scoresAfterRound['p1'], 6);
+});
+
+test('mutador double_vote cuenta cada voto como x2 en el recuento', () => {
+  const q: QuestionCard = { ...questionHybrid, mode: 'chaos' };
+  let s = startedChaos('double_vote', q);
+  s = submitAnswer(s, { playerId: 'p1', nowMs: 1200, kind: 'card', cardId: q.answers[0]!.id });
+  s = submitAnswer(s, { playerId: 'p2', nowMs: 1200, kind: 'card', cardId: q.answers[1]!.id });
+  s = submitAnswer(s, { playerId: 'p3', nowMs: 1200, kind: 'card', cardId: q.answers[2]!.id });
+  s = closeResponses(s, { nowMs: 2000 });
+  s = revealAnswers(s, { nowMs: 2000, rng, anonymousIdFactory: (i) => `a-${i}` });
+  const round = s.rounds[0]!;
+  const targetForP1 = Object.entries(round.anonymousToPlayerId).find(([, pid]) => pid === 'p1')![0];
+  const targetForP2 = Object.entries(round.anonymousToPlayerId).find(([, pid]) => pid === 'p2')![0];
+  // p2 vota p1 (vale 2), p1 vota p2 (vale 2), p3 vota p1 (vale 2) => p1=4, p2=2
+  s = castVote(s, { voterPlayerId: 'p2', anonymousAnswerId: targetForP1, nowMs: 3000 });
+  s = castVote(s, { voterPlayerId: 'p1', anonymousAnswerId: targetForP2, nowMs: 3000 });
+  s = castVote(s, { voterPlayerId: 'p3', anonymousAnswerId: targetForP1, nowMs: 3000 });
+  s = closeVotes(s, { nowMs: 4000 });
+  s = resolveRound(s, { nowMs: 4000 });
+  const result = s.rounds[0]!.result!;
+  assert.equal(result.votesByAnonymousAnswerId[targetForP1], 4);
+  assert.equal(result.votesByAnonymousAnswerId[targetForP2], 2);
+  // ganador p1: 3 puntos (el mutador dobla votos, no puntos)
+  assert.equal(result.pointsByPlayerId['p1'], 3);
+  assert.equal(result.pointsByPlayerId['p2'], 0);
+});
+
+test('mutador mandatory_free_text rechaza carta y acepta texto libre', () => {
+  const q: QuestionCard = { ...questionHybrid, mode: 'chaos' };
+  let s = startedChaos('mandatory_free_text', q);
+  assert.throws(
+    () => submitAnswer(s, { playerId: 'p1', nowMs: 1200, kind: 'card', cardId: q.answers[0]!.id }),
+    (e: any) => e?.code === 'INVALID_SUBMISSION',
+  );
+  s = submitAnswer(s, { playerId: 'p1', nowMs: 1200, kind: 'free_text', text: 'mi respuesta libre' });
+  assert.equal(s.rounds[0]!.submissionsByPlayerId['p1']?.kind, 'free_text');
+});
+
+test('proyección pública expone el mutador de la ronda', () => {
+  const q: QuestionCard = { ...questionHybrid, mode: 'chaos' };
+  const s = startedChaos('surprise_x2', q);
+  const pub = projectMatchPublic(s);
+  assert.equal(pub.round?.mutator, 'surprise_x2');
+});
+
+test('pickChaosMutator solo devuelve mutadores válidos y respeta allowFreeText', () => {
+  const noFree: QuestionCard = { ...questionCards, mode: 'chaos', allowFreeText: false, responseFormat: 'cards' };
+  const seen = new Set<string | null>();
+  const rngSeq = (vals: number[]) => { let i = 0; return () => vals[i++ % vals.length]!; };
+  // forzar selección de índice que caería en mandatory_free_text
+  for (let i = 0; i < 20; i++) {
+    const m = pickChaosMutator({ question: noFree, rng: rngSeq([0.1, 0.9]) });
+    if (m) seen.add(m);
+    assert.notEqual(m, 'mandatory_free_text');
+  }
+  assert.ok(seen.has('surprise_x2') || seen.has('double_vote') || seen.has(null));
 });

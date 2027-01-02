@@ -11,6 +11,7 @@ import {
   closeVotes,
   createMatch,
   finishMatch,
+  pickChaosMutator,
   projectMatchPublic,
   resolveRound,
   revealAnswers,
@@ -27,7 +28,7 @@ import {
   type ContentPack,
 } from '@party/content';
 import type { ProtocolErrorCode } from '@party/protocol';
-import type { GameStore, PlayerDoc, RoomDoc, SessionDoc } from '../db/store.js';
+import type { GameStore, MongoRatingsStore, PlayerDoc, RoomDoc, SessionDoc } from '../db/store.js';
 import { KeyedMutex } from './mutex.js';
 import { authenticateSession } from './session-auth.js';
 import type { RoomDiagnostics } from './room-diagnostics.js';
@@ -122,11 +123,12 @@ export class MatchService {
   private now: () => number;
   private locks: KeyedMutex;
   private analytics: AnalyticsService | null;
+  private ratingsStore: MongoRatingsStore | null;
 
   constructor(
     private store: GameStore,
     packs: ContentPack[],
-    opts?: { rng?: () => number; now?: () => number; diagnostics?: RoomDiagnostics; locks?: KeyedMutex; analytics?: AnalyticsService | null },
+    opts?: { rng?: () => number; now?: () => number; diagnostics?: RoomDiagnostics; locks?: KeyedMutex; analytics?: AnalyticsService | null; ratingsStore?: MongoRatingsStore | null },
   ) {
     this.rng = opts?.rng ?? Math.random;
     this.now = opts?.now ?? Date.now;
@@ -134,6 +136,7 @@ export class MatchService {
     // Compartido con RoomService y el barrido de retención cuando se inyecta.
     this.locks = opts?.locks ?? new KeyedMutex();
     this.analytics = opts?.analytics ?? null;
+    this.ratingsStore = opts?.ratingsStore ?? null;
     this.setDecks(collectPackCards(packs));
   }
 
@@ -343,17 +346,18 @@ export class MatchService {
     });
     // Sin reparto de manos (Fase G): cada ronda ofrece las respuestas
     // propias de su unidad y los envíos las referencian sin consumirlas.
-    const question = this.pickQuestion(decks, [], config.mode);
+    const question = await this.pickQuestion(decks, [], config.mode, room._id);
     // Snapshot del mazo para esta partida: las rondas restantes se eligen ya,
     // así un cambio de contenido no altera una partida en curso.
     const used = [question.id];
     const questionQueue = [];
     for (let i = 1; i < config.rounds; i += 1) {
-      const next = this.pickQuestion(decks, used, config.mode);
+      const next = await this.pickQuestion(decks, used, config.mode, room._id);
       used.push(next.id);
       questionQueue.push(next);
     }
-    state = startMatch(state, { nowMs, question, questionQueue, rng: this.rng });
+    const mutator = config.mode === 'chaos' ? pickChaosMutator({ question, rng: this.rng }) : null;
+    state = startMatch(state, { nowMs, question, questionQueue, mutator, rng: this.rng });
 
     try {
       await this.saveMatch(room._id, state, undefined, startedAt);
@@ -500,8 +504,9 @@ export class MatchService {
               // Con cola fijada no se consulta el mazo mutable: la partida
               // termina con el contenido con el que empezó.
               const queued = state.questionQueue?.[0];
-              const question = queued ?? this.pickQuestion(this.decksFor(state.config.mode), state.usedQuestionIds, state.config.mode);
-              next = advanceRound(state, { nowMs, question });
+              const question = queued ?? await this.pickQuestion(this.decksFor(state.config.mode), state.usedQuestionIds, state.config.mode, room._id);
+              const mutator = state.config.mode === 'chaos' ? pickChaosMutator({ question, rng: this.rng }) : null;
+              next = advanceRound(state, { nowMs, question, mutator });
             }
             persistIfChanged(next);
             if (next.status === 'finished') {
@@ -617,15 +622,69 @@ export class MatchService {
     return decks;
   }
 
-  private pickQuestion(decks: EngineDecks, usedIds: string[], mode: string): EngineQuestionCard {
+  private async pickQuestion(
+    decks: EngineDecks,
+    usedIds: string[],
+    mode: string,
+    roomId: string,
+  ): Promise<EngineQuestionCard> {
     const available = decks.questions.filter((q) => q.mode === mode && !usedIds.includes(q.id));
     if (available.length === 0) {
       throw new MatchServiceError('INVALID_COMMAND', 'No quedan preguntas en el mazo.');
     }
-    const idx = Math.floor(this.rng() * available.length);
-    const question = available[idx];
-    if (!question) throw new MatchServiceError('INVALID_COMMAND', 'No quedan preguntas en el mazo.');
-    return question;
+
+    // Anti-repetición entre partidas de la misma sala/modo: preferimos
+    // preguntas no usadas recientemente si hay alternativas; si el mazo es
+    // corto, caemos al pool completo disponible en esta partida.
+    let pool = available;
+    try {
+      const recentIds = new Set(await this.store.listRecentQuestionIdsByRoom(roomId, mode, 20));
+      const notRecent = available.filter((q) => !recentIds.has(q.id));
+      if (notRecent.length > 0) pool = notRecent;
+    } catch {
+      // Si falla la lectura de historial, no bloqueamos la partida: usamos
+      // el pool disponible en partida (ya sin repeticiones intra-partida).
+    }
+
+    return this.weightedPick(pool);
+  }
+
+  /**
+   * Elige una pregunta ponderando por valoración editorial sin sesgar demasiado.
+   * - Sin votos (o sin store de ratings): peso neutro 1.0.
+   * - Con votos: peso en [0.75, 1.25] según aprobación y confianza (satura en 5 votos).
+   * Así las mejor valoradas salen algo más, pero ninguna domina el mazo.
+   */
+  private async weightedPick(pool: EngineQuestionCard[]): Promise<EngineQuestionCard> {
+    if (pool.length === 1) {
+      // Preserva la secuencia de RNG respecto a la selección uniforme previa.
+      this.rng();
+      return pool[0]!;
+    }
+
+    let weights = pool.map(() => 1);
+    if (this.ratingsStore) {
+      try {
+        const stats = await this.ratingsStore.getStats(pool.map((q) => q.id));
+        weights = stats.map((s) => {
+          if (s.total <= 0) return 1;
+          const confidence = Math.min(s.total, 5) / 5;
+          const ratingSignal = s.approvalPct / 100 - 0.5; // -0.5..0.5
+          const w = 1 + 0.5 * ratingSignal * confidence;  // 0.75..1.25
+          return Math.max(0.25, w);
+        });
+      } catch {
+        // Sin stats disponibles, selección uniforme.
+      }
+    }
+
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+    let r = this.rng() * (totalWeight > 0 ? totalWeight : pool.length);
+    for (let i = 0; i < pool.length; i += 1) {
+      r -= totalWeight > 0 ? (weights[i] ?? 1) : 1;
+      if (r <= 0) return pool[i]!;
+    }
+    return pool[pool.length - 1]!;
   }
 
   /** Mirror connection/leave state from the rooms store into the match snapshot. */

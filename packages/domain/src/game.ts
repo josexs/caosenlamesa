@@ -9,6 +9,14 @@ export type RoundPhase =
   | 'votes_closed'
   | 'results';
 
+export type RoundMutator = 'surprise_x2' | 'double_vote' | 'mandatory_free_text';
+
+export const ROUND_MUTATORS: readonly RoundMutator[] = [
+  'surprise_x2',
+  'double_vote',
+  'mandatory_free_text',
+] as const;
+
 export interface MatchConfig {
   rounds: number;
   handSize: number;
@@ -84,6 +92,8 @@ export interface RoundState {
   roundIndex: number; // 0-based
   question: QuestionCard;
   phase: RoundPhase;
+  /** Mutador de modo Caos activo en esta ronda (null si no aplica). */
+  mutator?: RoundMutator | null;
   responseDeadlineAtMs: number;
   voteDeadlineAtMs: number | null;
   resultsDeadlineAtMs: number | null;
@@ -165,6 +175,8 @@ export interface PublicRoundProjection {
   offeredAnswers: UnitAnswerOption[];
   /** Si la unidad admite respuesta libre además de elegir carta. */
   allowFreeText: boolean;
+  /** Mutador de modo Caos activo en esta ronda (null si no aplica). */
+  mutator: RoundMutator | null;
   phase: RoundPhase;
   responseDeadlineAtMs: number;
   voteDeadlineAtMs: number | null;
@@ -226,6 +238,17 @@ const MAX_ROUNDS = 30;
 const MIN_HAND_SIZE = 3;
 const MAX_HAND_SIZE = 12;
 const MAX_FREE_TEXT_LENGTH = 280;
+
+export function pickChaosMutator(input: { question: QuestionCard; rng: () => number }): RoundMutator | null {
+  const options: RoundMutator[] = ['surprise_x2', 'double_vote'];
+  if (input.question.allowFreeText) options.push('mandatory_free_text');
+  // ~66% de rondas con mutador en Caos; determinista con el RNG inyectado.
+  const roll = input.rng();
+  if (!Number.isFinite(roll) || roll < 0 || roll >= 1) return options[0] ?? null;
+  if (roll >= 0.66) return null;
+  const idx = Math.floor(input.rng() * options.length);
+  return options[Math.max(0, Math.min(options.length - 1, idx))] ?? options[0] ?? null;
+}
 
 export function getTimerLimits() {
   return {
@@ -356,6 +379,8 @@ export function startMatch(state: MatchState, input: {
   question: QuestionCard;
   /** Preguntas de las rondas restantes, ya elegidas del mazo al iniciar. */
   questionQueue?: QuestionCard[];
+  /** Mutador de modo Caos para la primera ronda (null si no aplica). */
+  mutator?: RoundMutator | null;
   rng: () => number; // reserved for future deterministic choices; not used directly here
 }): MatchState {
   if (state.status !== 'pending') throw new DomainError('MATCH_ALREADY_STARTED', 'La partida ya comenzó.');
@@ -371,18 +396,19 @@ export function startMatch(state: MatchState, input: {
   next.status = 'in_progress';
   next.currentRoundIndex = 0;
   next.usedQuestionIds.push(input.question.id);
-  next.rounds.push(createRound(0, next, input.question, input.nowMs));
+  next.rounds.push(createRound(0, next, input.question, input.nowMs, input.mutator ?? null));
   if (input.questionQueue?.length) {
     next.questionQueue = structuredClone(input.questionQueue);
   }
   return next;
 }
 
-function createRound(roundIndex: number, state: MatchState, question: QuestionCard, nowMs: number): RoundState {
+function createRound(roundIndex: number, state: MatchState, question: QuestionCard, nowMs: number, mutator: RoundMutator | null = null): RoundState {
   return {
     roundIndex,
     question,
     phase: 'collecting_responses',
+    mutator,
     responseDeadlineAtMs: nowMs + state.config.answerSeconds * 1000,
     voteDeadlineAtMs: null,
     resultsDeadlineAtMs: null,
@@ -416,6 +442,10 @@ export function submitAnswer(state: MatchState, input: SubmitAnswerInput): Match
   const fmt = round.question.responseFormat;
   if (input.kind === 'card' && fmt === 'free_text') throw new DomainError('INVALID_SUBMISSION', 'Esta pregunta requiere texto libre.');
   if (input.kind === 'free_text' && fmt === 'cards') throw new DomainError('INVALID_SUBMISSION', 'Esta pregunta requiere una carta.');
+  // Mutador de Caos: esta ronda obliga a responder con texto libre.
+  if (round.mutator === 'mandatory_free_text' && input.kind !== 'free_text') {
+    throw new DomainError('INVALID_SUBMISSION', 'Esta ronda de Caos exige respuesta en texto libre.');
+  }
   // La unidad puede cerrar el texto libre aunque el formato sea híbrido.
   if (input.kind === 'free_text' && !round.question.allowFreeText) {
     throw new DomainError('INVALID_SUBMISSION', 'Esta pregunta no admite texto libre.');
@@ -578,12 +608,13 @@ export function resolveRound(state: MatchState, input: { nowMs: number }): Match
   if (round.phase !== 'votes_closed') throw new DomainError('INVALID_PHASE', 'La votación no está cerrada.');
   if (round.result) return next;
 
+  const voteWeight = round.mutator === 'double_vote' ? 2 : 1;
   const votesByAnonymousAnswerId: Record<string, number> = {};
   for (const ans of round.revealOrder) votesByAnonymousAnswerId[ans.anonymousId] = 0;
   for (const vote of Object.values(round.votesByVoterPlayerId)) {
     const current = votesByAnonymousAnswerId[vote.anonymousAnswerId];
     if (current !== undefined) {
-      votesByAnonymousAnswerId[vote.anonymousAnswerId] = current + 1;
+      votesByAnonymousAnswerId[vote.anonymousAnswerId] = current + voteWeight;
     }
   }
 
@@ -594,13 +625,14 @@ export function resolveRound(state: MatchState, input: { nowMs: number }): Match
     .filter((a) => maxVotes > 0 && votesByAnonymousAnswerId[a.anonymousId] === maxVotes)
     .map((a) => a.anonymousId);
 
-  // Map to player ids. Ties: every tied winning answer receives 3 points.
+  // Map to player ids. Ties: every tied winning answer receives points (x2 en ronda sorpresa).
   const winnerPlayerIds = [...new Set(winningAnonymousIds.map((aid) => round.anonymousToPlayerId[aid]).filter(Boolean))] as string[];
+  const pointsPerWin = round.mutator === 'surprise_x2' ? 6 : 3;
 
   const pointsByPlayerId: Record<string, number> = {};
   for (const pid of next.playerOrder) pointsByPlayerId[pid] = 0;
   for (const pid of winnerPlayerIds) {
-    if (pointsByPlayerId[pid] !== undefined) pointsByPlayerId[pid] = 3;
+    if (pointsByPlayerId[pid] !== undefined) pointsByPlayerId[pid] = pointsPerWin;
   }
 
   // Apply points to total scores.
@@ -646,6 +678,7 @@ export function canAdvanceFromResults(state: MatchState, nowMs: number): boolean
 export function advanceRound(state: MatchState, input: {
   nowMs: number;
   question?: QuestionCard;
+  mutator?: RoundMutator | null;
 }): MatchState {
   requireInProgress(state);
   const next = cloneMatch(state);
@@ -680,7 +713,7 @@ export function advanceRound(state: MatchState, input: {
 
   next.currentRoundIndex = nextIndex;
   next.usedQuestionIds.push(question.id);
-  next.rounds.push(createRound(nextIndex, next, question, input.nowMs));
+  next.rounds.push(createRound(nextIndex, next, question, input.nowMs, input.mutator ?? null));
   return next;
 }
 
@@ -725,6 +758,7 @@ export function projectRoundPublic(round: RoundState): PublicRoundProjection {
     question: { id: round.question.id, text: round.question.text, responseFormat: round.question.responseFormat },
     offeredAnswers: round.question.answers.map((a) => ({ id: a.id, text: a.text })),
     allowFreeText: round.question.allowFreeText,
+    mutator: round.mutator ?? null,
     phase: round.phase,
     responseDeadlineAtMs: round.responseDeadlineAtMs,
     voteDeadlineAtMs: round.voteDeadlineAtMs,

@@ -109,6 +109,7 @@ type RoundResult = {
   votesByAnonymousAnswerId: Record<string, number>; scoresAfterRound: Record<string, number>;
 };
 type OfferedAnswer = { id: string; text: string };
+type RoundMutator = 'surprise_x2' | 'double_vote' | 'mandatory_free_text';
 type PublicRound = {
   roundIndex: number;
   question: { id: string; text: string; responseFormat: 'cards' | 'free_text' | 'hybrid' };
@@ -116,6 +117,8 @@ type PublicRound = {
   offeredAnswers: OfferedAnswer[];
   /** Si la unidad admite respuesta libre además de elegir carta. */
   allowFreeText: boolean;
+  /** Mutador de modo Caos activo en esta ronda (null si no aplica). */
+  mutator: RoundMutator | null;
   phase: MatchPhase;
   responseDeadlineAtMs: number;
   voteDeadlineAtMs: number | null;
@@ -721,6 +724,8 @@ const myRevealedAnswerId = computed(() => {
 const isVotingOwnAnswer = computed(() => !!myRevealedAnswerId.value && votedId.value === myRevealedAnswerId.value);
 const canSubmit = computed(() => {
   if (!round.value || phase.value !== 'collecting_responses' || iSubmitted.value) return false;
+  // Mutador de Caos: esta ronda obliga a responder con texto libre.
+  if (round.value.mutator === 'mandatory_free_text') return freeText.value.trim().length > 0;
   // La unidad siempre ofrece elegir carta; el texto libre es opcional.
   if (!round.value.allowFreeText) return selectedAnswer.value !== null;
   return selectedAnswer.value !== null || freeText.value.trim().length > 0;
@@ -1759,18 +1764,20 @@ function sendAnswer() {
   if (!me.value || !canSubmit.value || submissions.value.answer.status === 'sending') return;
   error.value = null;
   const rid = submissionRequestId(reqId());
+  const mandatoryFreeText = round.value?.mutator === 'mandatory_free_text';
+  const selectedAnswerId = mandatoryFreeText ? null : selectedAnswer.value;
   const message = answerSubmissionMessage({
     requestId: rid,
     roomCode: me.value.roomCode,
     sessionToken: me.value.sessionToken,
-    selectedAnswerId: selectedAnswer.value,
+    selectedAnswerId,
     freeText: freeText.value,
   });
   // Sin transporte la operación no existe: aviso inmediato, sin spinner.
   if (!socket.connected || !sendSessionRequest(message)) { error.value = OFFLINE_ACTION_MESSAGE; return; }
   // Recordar el texto propio para marcar "TU RESPUESTA" en votación (CAOS-3).
-  if (selectedAnswer.value) {
-    mySubmittedAnswerText.value = round.value?.offeredAnswers.find((o) => o.id === selectedAnswer.value)?.text ?? null;
+  if (selectedAnswerId) {
+    mySubmittedAnswerText.value = round.value?.offeredAnswers.find((o) => o.id === selectedAnswerId)?.text ?? null;
   } else {
     const t = freeText.value.trim();
     mySubmittedAnswerText.value = t || null;

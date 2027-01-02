@@ -41,11 +41,21 @@ defineProps<{ ui: any }>();
 <!-- RESPOND -->
       <template v-else-if="ui.round && (ui.phase === 'collecting_responses' || ui.phase === 'responses_closed')">
         <div class="question-stage">
+          <div v-if="ui.round.mutator" class="mutator-banner" :class="'mutator-' + ui.round.mutator" role="status" aria-live="polite">
+            <span class="mutator-badge">🌀 MODO CAOS</span>
+            <strong class="mutator-title">
+              {{ ui.round.mutator === 'surprise_x2' ? 'Ronda sorpresa: puntos x2' : ui.round.mutator === 'double_vote' ? 'Voto doble: tu voto vale x2' : 'Solo texto libre' }}
+            </strong>
+            <p class="mutator-desc">
+              {{ ui.round.mutator === 'surprise_x2' ? 'La respuesta ganadora se lleva el doble de puntos esta ronda.' : ui.round.mutator === 'double_vote' ? 'Esta ronda cada voto cuenta doble al cerrar la votación.' : 'Esta ronda no vale elegir carta: responde con tus palabras.' }}
+            </p>
+          </div>
           <div class="question-card">
             <span class="card-label">PREGUNTA</span>
             <p class="question-text">{{ ui.round.question.text }}</p>
             <div class="question-foot">
-              <span v-if="ui.round.allowFreeText">Elige una respuesta o escribe la tuya</span>
+              <span v-if="ui.round.mutator === 'mandatory_free_text'">Escribe tu respuesta (solo texto libre esta ronda)</span>
+              <span v-else-if="ui.round.allowFreeText">Elige una respuesta o escribe la tuya</span>
               <span v-else>Elige una respuesta</span>
               <span class="answers-count">{{ ui.round.submittedPlayerIds.length }}/{{ ui.round.eligiblePlayerIds.length }} listas</span>
             </div>
@@ -56,12 +66,13 @@ defineProps<{ ui: any }>();
             <div>
               <h2>Tu jugada</h2>
               <p v-if="ui.phase === 'responses_closed'">Cerrando respuestas… prepárate para votar.</p>
+              <p v-else-if="ui.round.mutator === 'mandatory_free_text'">Caos ha hablado: esta ronda solo vale texto libre. Nadie sabrá cuál es tuya al votar.</p>
               <p v-else-if="ui.round.allowFreeText">Elige una de las respuestas o escribe la tuya. Nadie sabrá cuál es tuya al votar.</p>
               <p v-else>Elige una de las respuestas. Nadie sabrá cuál es tuya al votar.</p>
             </div>
             <span class="swipe-hint" aria-hidden="true">desliza →</span>
           </div>
-          <div class="options">
+          <div v-if="ui.round.mutator !== 'mandatory_free_text'" class="options">
             <button v-for="(opt, i) in ui.round.offeredAnswers" :key="opt.id" class="answer-card"
               :class="{ selected: ui.selectedAnswer === opt.id }"
               :disabled="ui.phase !== 'collecting_responses'"
@@ -73,11 +84,11 @@ defineProps<{ ui: any }>();
               <p>{{ opt.text }}</p>
             </button>
           </div>
-          <p v-if="ui.round.offeredAnswers.length === 0" class="muted-note">Esta pregunta no trae respuestas: usa texto libre o espera a la próxima ronda.</p>
-          <div v-if="ui.round.allowFreeText" class="free-text">
+          <p v-if="ui.round.mutator !== 'mandatory_free_text' && ui.round.offeredAnswers.length === 0" class="muted-note">Esta pregunta no trae respuestas: usa texto libre o espera a la próxima ronda.</p>
+          <div v-if="ui.round.allowFreeText || ui.round.mutator === 'mandatory_free_text'" class="free-text" :class="{ 'free-text-forced': ui.round.mutator === 'mandatory_free_text' }">
             <label class="field">
-              <span>O escribe la tuya</span>
-              <textarea v-model="ui.freeText" class="input textarea" maxlength="280" placeholder="Escribe algo ingenioso… o terrible." :disabled="ui.phase !== 'collecting_responses'" />
+              <span>{{ ui.round.mutator === 'mandatory_free_text' ? 'Tu respuesta (obligatoria)' : 'O escribe la tuya' }}</span>
+              <textarea v-model="ui.freeText" class="input textarea" maxlength="280" :placeholder="ui.round.mutator === 'mandatory_free_text' ? 'Esta ronda es solo texto libre. Suéltalo…' : 'Escribe algo ingenioso… o terrible.'" :disabled="ui.phase !== 'collecting_responses'" />
               <small class="char-count">{{ ui.freeText.trim().length }}/280</small>
             </label>
           </div>
@@ -93,7 +104,7 @@ defineProps<{ ui: any }>();
           <div class="sticky-action-inner">
             <div class="sticky-summary">
               <span class="sticky-label">{{ ui.iSubmitted ? 'Enviada' : 'Tu elección' }}</span>
-              <strong class="sticky-text">{{ ui.submissions.answer.status === 'sending' ? 'Enviando tu respuesta…' : ui.iSubmitted ? 'Esperando al resto…' : ui.selectedAnswer ? (ui.round.offeredAnswers.find((o: any) => o.id === ui.selectedAnswer)?.text ?? '') : ui.freeText.trim() ? 'Texto libre listo' : 'Toca una respuesta o escribe' }}</strong>
+              <strong class="sticky-text">{{ ui.submissions.answer.status === 'sending' ? 'Enviando tu respuesta…' : ui.iSubmitted ? 'Esperando al resto…' : (ui.round.mutator === 'mandatory_free_text' ? (ui.freeText.trim() ? 'Texto libre listo' : 'Escribe tu respuesta') : (ui.selectedAnswer ? (ui.round.offeredAnswers.find((o: any) => o.id === ui.selectedAnswer)?.text ?? '') : ui.freeText.trim() ? 'Texto libre listo' : 'Toca una respuesta o escribe')) }}</strong>
             </div>
             <button v-if="!ui.iSubmitted" class="cta big action-btn" :disabled="!ui.canSubmit || ui.submissions.answer.status === 'sending'" @click="ui.sendAnswer">{{ ui.submissions.answer.status === 'sending' ? 'Enviando…' : ui.submissions.answer.status === 'unknown' ? 'Reintentar envío' : 'Enviar respuesta' }}</button>
           </div>
@@ -106,6 +117,8 @@ defineProps<{ ui: any }>();
           <h1 class="display small">¿Cuál merece <span class="pink">la gloria?</span></h1>
           <p v-if="ui.round && selfVoteAllowed(ui.activeVoterIds.length)" class="lede">Voto anónimo: nadie sabe quién escribió qué. Con 2 jugadores también puedes votar tu propia respuesta.</p>
           <p v-else class="lede">Voto anónimo: nadie sabe quién escribió qué. Tu propia respuesta será rechazada por el servidor.</p>
+          <p v-if="ui.round.mutator === 'double_vote'" class="mutator-inline">🌀 Mutador Caos: <strong>tu voto vale x2</strong> esta ronda.</p>
+          <p v-else-if="ui.round.mutator === 'surprise_x2'" class="mutator-inline">🌀 Mutador Caos: <strong>la respuesta ganadora vale x2 puntos</strong> esta ronda.</p>
         </div>
         <div class="pending-voters" aria-live="polite" data-testid="pending-voters">
           <template v-if="ui.pendingVotersList.length">
@@ -170,6 +183,9 @@ defineProps<{ ui: any }>();
           <div class="winner-meta-row">
             <span v-for="w in ui.roundWinners" :key="w.playerId" class="points-badge">+{{ w.points }} · {{ w.alias }}<span v-if="w.you" class="you-tag"> (tú)</span></span>
           </div>
+          <p v-if="ui.round.mutator === 'surprise_x2'" class="mutator-inline mutator-inline-result">🌀 Ronda sorpresa: esta ronda repartía puntos x2.</p>
+          <p v-else-if="ui.round.mutator === 'double_vote'" class="mutator-inline mutator-inline-result">🌀 Voto doble: cada voto contó x2 en esta ronda.</p>
+          <p v-else-if="ui.round.mutator === 'mandatory_free_text'" class="mutator-inline mutator-inline-result">🌀 Solo texto libre: esta ronda no admitía cartas.</p>
         </div>
         <div class="results-bottom">
           <div v-if="ui.showRating" class="panel rate-panel">
