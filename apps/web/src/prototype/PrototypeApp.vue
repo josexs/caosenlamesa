@@ -28,7 +28,9 @@ const adultConfirmed = ref(false);
 const adultJoinAccepted = ref(false);
 const showAdultGate = ref(false);
 const pendingAction = ref<null | 'create' | 'join'>(null);
-const demoRound = ref<DemoRound>(pickDemoRound());
+const initialDemo = pickDemoRound();
+const demoRound = ref<DemoRound>(initialDemo.round);
+const demoProtagonist = ref<string | null>(initialDemo.protagonist);
 
 const hasStickyAction = computed(() => screen.value === 'round' || screen.value === 'voting');
 const stickyBar = ref<HTMLElement | null>(null);
@@ -167,7 +169,9 @@ function createRoom() {
 function doCreate() {
   roomCode.value = ['CAOS','TUPR','RISA','LOCO'][Math.floor(Math.random()*4)] + '-' + String(Math.floor(10 + Math.random()*89));
   submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = '';
-  demoRound.value = pickDemoRound(demoRound.value.id);
+  const next = pickDemoRound(demoRound.value.id, demoProtagonist.value ?? undefined);
+  demoRound.value = next.round;
+  demoProtagonist.value = next.protagonist;
   go('lobby');
 }
 function joinRoom() {
@@ -184,7 +188,7 @@ function nextRound() { roundNum.value += 1; submitted.value = false; selectedCar
 /** Demo en solitario: salir a la app real (sin sala creada). */
 function exitDemo() { stopCountdown(); navigate('/'); }
 /** Demo en solitario: repetir la misma ronda desde cero. */
-function restartDemo() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; demoRound.value = pickDemoRound(demoRound.value.id); go('round'); startAnswerCountdown(); }
+function restartDemo() { roundNum.value = 1; submitted.value = false; selectedCard.value = null; votedId.value = null; voteConfirmed.value = false; freeText.value = ''; showCelebration.value = false; const next = pickDemoRound(demoRound.value.id, demoProtagonist.value ?? undefined); demoRound.value = next.round; demoProtagonist.value = next.protagonist; go('round'); startAnswerCountdown(); }
 async function copyCode() {
   const clipboard = navigator.clipboard;
   if (!clipboard) return;

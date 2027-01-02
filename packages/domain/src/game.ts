@@ -126,6 +126,11 @@ export interface MatchState {
    * guardadas antes de existir.
    */
   questionQueue?: QuestionCard[];
+  /**
+   * IDs de jugadores usados como protagonista en plantillas {jugador}.
+   * Permite no repetir protagonista cuando hay alternativas.
+   */
+  usedProtagonistPlayerIds?: string[];
 }
 
 export type DomainErrorCode =
