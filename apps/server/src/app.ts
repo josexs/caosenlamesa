@@ -132,7 +132,8 @@ async function createServices(ctx: StartupContext, mongo: MongoConnection): Prom
 
   // Server-authoritative match loop. Decks come exclusively from MongoDB
   // published cards (Content Studio); no JSON fallback at runtime.
-  const matchService = new MatchService(gameStore, [], { diagnostics, locks: roomLocks, analytics: analyticsService });
+  // ratingsStore pondera la selección de preguntas por valoraciones (suave).
+  const matchService = new MatchService(gameStore, [], { diagnostics, locks: roomLocks, analytics: analyticsService, ratingsStore });
   ctx.state.matchService = matchService;
   roomHub.setMatchService(matchService);
   matchService.onChange = (roomCode: string) => { void roomHub.broadcastMatch(roomCode); };

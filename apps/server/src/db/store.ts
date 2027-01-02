@@ -370,6 +370,11 @@ export interface GameStore {
   /** Archiva una partida terminada antes de reemplazarla (historial, nunca se muta). */
   insertMatchHistory(doc: MatchHistoryDoc): Promise<void>;
   listMatchHistoryIds(roomId: string): Promise<string[]>;
+  /**
+   * IDs de preguntas usadas en partidas recientes de esta sala y modo
+   * (historial archivado). Se usa para evitar repeticiones entre partidas.
+   */
+  listRecentQuestionIdsByRoom(roomId: string, mode: string, limitMatches: number): Promise<string[]>;
 
   // --- Retención (solo barrido; nunca operaciones de juego) ---
   /** Salas terminales antiguas, solo ids y código. */
@@ -590,6 +595,28 @@ export class MongoGameStore implements GameStore {
   async listMatchHistoryIds(roomId: string): Promise<string[]> {
     const rows = await this.db.collection<MatchHistoryDoc>('match_history').find({ roomId }, { projection: { _id: 1 } }).toArray();
     return rows.map((r) => r._id);
+  }
+
+  async listRecentQuestionIdsByRoom(roomId: string, mode: string, limitMatches: number): Promise<string[]> {
+    if (limitMatches <= 0) return [];
+    const rows = await this.db
+      .collection<MatchHistoryDoc>('match_history')
+      .find(
+        { roomId, 'state.config.mode': mode },
+        { projection: { _id: 0, 'state.usedQuestionIds': 1 } },
+      )
+      .sort({ finishedAt: -1 })
+      .limit(limitMatches)
+      .toArray();
+    const ids: string[] = [];
+    for (const row of rows) {
+      const used = row.state?.usedQuestionIds;
+      if (!Array.isArray(used)) continue;
+      for (const qid of used) {
+        if (typeof qid === 'string' && qid) ids.push(qid);
+      }
+    }
+    return ids;
   }
   async listMatchRoomIds(): Promise<string[]> {
     const rows = await this.db.collection<MatchDoc>('matches').find({}, { projection: { _id: 1 } }).toArray();
