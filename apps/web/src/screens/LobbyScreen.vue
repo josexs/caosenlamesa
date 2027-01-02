@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OnboardingTips from '../components/OnboardingTips.vue';
+
 defineProps<{ ui: any }>();
 </script>
 
@@ -17,6 +19,8 @@ defineProps<{ ui: any }>();
             <p>Contenido para mayores de 18. Tu aceptación queda registrada al entrar.</p>
             <button v-if="ui.me && !ui.room.players.find((p: any) => p.id === ui.me!.playerId)?.adultAccepted" class="cta ghost" @click="ui.acceptAdultInLobby">Aceptar aviso +18</button>
           </div>
+
+          <OnboardingTips context="lobby" />
           <div class="panel players-panel">
             <div class="panel-head">
               <h2>Jugadores <span class="count">{{ ui.connectedPlayers.length }}/{{ ui.room.config.maxPlayers }}</span></h2>
