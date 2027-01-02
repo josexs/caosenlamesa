@@ -206,6 +206,8 @@ const PublicRoundProjectionSchema = z.object({
   offeredAnswers: z.array(z.object({ id: z.string(), text: z.string() })),
   /** Si la unidad admite respuesta libre además de elegir carta. */
   allowFreeText: z.boolean(),
+  /** Mutador de modo Caos activo en esta ronda (null si no aplica). */
+  mutator: z.enum(['surprise_x2', 'double_vote', 'mandatory_free_text']).nullable(),
   phase: z.enum(['collecting_responses', 'responses_closed', 'voting', 'votes_closed', 'results']),
   responseDeadlineAtMs: z.number(),
   voteDeadlineAtMs: z.number().nullable(),

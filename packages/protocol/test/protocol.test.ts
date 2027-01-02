@@ -107,6 +107,7 @@ test('match.state round carries unit options without authors', () => {
     question: { id: 'u1', text: '¿Qué hay?', responseFormat: 'hybrid' as const },
     offeredAnswers: [{ id: 'u1-a1', text: 'Un tupper' }, { id: 'u1-a2', text: 'Un paraguas' }],
     allowFreeText: true,
+    mutator: null,
     phase: 'collecting_responses' as const,
     responseDeadlineAtMs: 1, voteDeadlineAtMs: null, resultsDeadlineAtMs: null,
     eligiblePlayerIds: ['p1'], submittedPlayerIds: [], revealedAnswers: [],

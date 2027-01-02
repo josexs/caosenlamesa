@@ -278,6 +278,13 @@
 .timer-label { display: block; font-size: .62rem; font-weight: 800; letter-spacing: .14em; }
 .timer strong { font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.7rem; line-height: 1; }
 .question-stage { margin: 8px 0 20px; }
+.mutator-banner{margin:0 0 14px;padding:14px 16px;border:2px solid #c31efd;border-radius:16px;background:rgba(195,30,253,.12);box-shadow:0 0 0 2px rgba(195,30,253,.15)}
+.mutator-badge{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.08em;color:#e6c7ff;margin-bottom:6px}
+.mutator-title{display:block;font-size:20px;line-height:1.1;margin:0 0 6px;color:#fff}
+.mutator-desc{margin:0;color:#e8dcf5;font-size:14px;line-height:1.35}
+.mutator-inline{margin:10px auto 0;max-width:720px;padding:10px 14px;border-radius:12px;background:rgba(195,30,253,.12);border:1px solid rgba(195,30,253,.45);color:#f3e8ff;font-size:14px}
+.mutator-inline-result{max-width:520px}
+.free-text-forced .input.textarea{min-height:140px;border-color:#c31efd;box-shadow:0 0 0 2px rgba(195,30,253,.2)}
 .question-card { background: var(--acid); color: #121018; padding: 24px 20px; border-radius: 28px; max-width: 900px; box-shadow: 8px 8px 0 rgba(195,30,253,.45); transform: rotate(-1deg); }
 .question-text { font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(1.8rem, 6vw, 3.8rem); line-height: 1.04; font-weight: 800; margin: 14px 0 18px; letter-spacing: -.03em; }
 .question-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-weight: 700; font-size: .88rem; }

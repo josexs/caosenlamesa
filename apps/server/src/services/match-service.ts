@@ -11,6 +11,7 @@ import {
   closeVotes,
   createMatch,
   finishMatch,
+  pickChaosMutator,
   projectMatchPublic,
   resolveRound,
   revealAnswers,
@@ -353,7 +354,8 @@ export class MatchService {
       used.push(next.id);
       questionQueue.push(next);
     }
-    state = startMatch(state, { nowMs, question, questionQueue, rng: this.rng });
+    const mutator = config.mode === 'chaos' ? pickChaosMutator({ question, rng: this.rng }) : null;
+    state = startMatch(state, { nowMs, question, questionQueue, mutator, rng: this.rng });
 
     try {
       await this.saveMatch(room._id, state, undefined, startedAt);
@@ -501,7 +503,8 @@ export class MatchService {
               // termina con el contenido con el que empezó.
               const queued = state.questionQueue?.[0];
               const question = queued ?? this.pickQuestion(this.decksFor(state.config.mode), state.usedQuestionIds, state.config.mode);
-              next = advanceRound(state, { nowMs, question });
+              const mutator = state.config.mode === 'chaos' ? pickChaosMutator({ question, rng: this.rng }) : null;
+              next = advanceRound(state, { nowMs, question, mutator });
             }
             persistIfChanged(next);
             if (next.status === 'finished') {
