@@ -131,11 +131,58 @@ export const DEMO_ROUNDS: DemoRound[] = [
     ],
     result: { winningText: 'El amigo que dice “yo controlo”.', winnerName: 'Rober', winnerEmoji: '🤘', points: 3, votes: 3, yourVote: 'Rober', reactions: ['VERDAD', 'CRIMINAL', '¿PERDÓN?'] },
   },
+  {
+    id: 'd5',
+    question: { id: 'dq5', text: '¿Qué escondería {jugador} si vinieran visitas sorpresa?', format: 'cards', mode: 'familiar' },
+    hand: [
+      { id: 'd5a1', text: 'La montaña de ropa en la silla.' },
+      { id: 'd5a2', text: 'Un paquete abierto a medias.' },
+      { id: 'd5a3', text: 'Las pruebas del último antojo.' },
+      { id: 'd5a4', text: 'El cargador que jura que no tiene.' },
+      { id: 'd5a5', text: 'Un proyecto de manualidades abandonado.' },
+      { id: 'd5a6', text: 'La planta que lleva sobreviviendo de milagro.' },
+    ],
+    votingAnswers: [
+      { id: 'd5v1', text: 'La montaña de ropa en la silla.', isMine: false },
+      { id: 'd5v2', text: 'Las pruebas del último antojo.', isMine: true },
+      { id: 'd5v3', text: 'El cargador que jura que no tiene.', isMine: false },
+      { id: 'd5v4', text: 'Un proyecto de manualidades abandonado.', isMine: false },
+    ],
+    result: { winningText: 'Las pruebas del último antojo.', winnerName: 'Lau', winnerEmoji: '🌈', points: 3, votes: 2, yourVote: 'Lau', reactions: ['JAJAJA', 'TE PILLARON', 'REAL'] },
+  },
 ];
 
-export function pickDemoRound(previousId?: string): DemoRound {
+const PLAYER_NAME_TOKEN = '{jugador}';
+const DEMO_PROTAGONISTS = PLAYERS.filter((p) => p.name !== 'Tú').map((p) => p.name);
+
+function renderDemoText(text: string, protagonist: string): string {
+  return text.split(PLAYER_NAME_TOKEN).join(protagonist);
+}
+
+function pickDemoProtagonist(previousName?: string): string {
+  const pool = previousName
+    ? DEMO_PROTAGONISTS.filter((name) => name !== previousName)
+    : DEMO_PROTAGONISTS;
+  const candidates = pool.length > 0 ? pool : DEMO_PROTAGONISTS;
+  return candidates[Math.floor(Math.random() * candidates.length)] ?? DEMO_PROTAGONISTS[0] ?? 'Alguien';
+}
+
+export function renderDemoRound(round: DemoRound, previousProtagonist?: string): { round: DemoRound; protagonist: string | null } {
+  if (!round.question.text.includes(PLAYER_NAME_TOKEN)) return { round, protagonist: null };
+  const protagonist = pickDemoProtagonist(previousProtagonist);
+  return {
+    protagonist,
+    round: {
+      ...round,
+      question: { ...round.question, text: renderDemoText(round.question.text, protagonist) },
+    },
+  };
+}
+
+export function pickDemoRound(previousId?: string, previousProtagonist?: string): { round: DemoRound; protagonist: string | null } {
   const pool = DEMO_ROUNDS.length > 1 ? DEMO_ROUNDS.filter((r) => r.id !== previousId) : DEMO_ROUNDS;
-  return pool[Math.floor(Math.random() * pool.length)]!;
+  const selected = pool[Math.floor(Math.random() * pool.length)]!;
+  return renderDemoRound(selected, previousProtagonist);
 }
 
 // Backwards-compatible named exports used by the prototype UI.

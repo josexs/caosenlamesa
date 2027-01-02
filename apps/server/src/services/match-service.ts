@@ -34,6 +34,8 @@ import { authenticateSession } from './session-auth.js';
 import type { RoomDiagnostics } from './room-diagnostics.js';
 import { safeRecordAnalyticsEvent, type AnalyticsService } from './analytics-service.js';
 
+import { renderPlayerNameTemplate } from './player-name-template.js';
+
 export class MatchServiceError extends Error {
   code: ProtocolErrorCode;
   constructor(code: ProtocolErrorCode, message: string) {
@@ -346,16 +348,19 @@ export class MatchService {
     });
     // Sin reparto de manos (Fase G): cada ronda ofrece las respuestas
     // propias de su unidad y los envíos las referencian sin consumirlas.
-    const question = await this.pickQuestion(decks, [], config.mode, room._id);
+    const pickedQuestion = await this.pickQuestion(decks, [], config.mode, room._id);
     // Snapshot del mazo para esta partida: las rondas restantes se eligen ya,
     // así un cambio de contenido no altera una partida en curso.
-    const used = [question.id];
-    const questionQueue = [];
+    const used = [pickedQuestion.id];
+    const pickedQueue = [];
     for (let i = 1; i < config.rounds; i += 1) {
       const next = await this.pickQuestion(decks, used, config.mode, room._id);
       used.push(next.id);
-      questionQueue.push(next);
+      pickedQueue.push(next);
     }
+    // Renderiza plantillas {jugador} con alias reales (sin repetir protagonista si hay alternativas).
+    const question = this.renderQuestionForState(state, pickedQuestion);
+    const questionQueue = pickedQueue.map((q) => this.renderQuestionForState(state, q));
     const mutator = config.mode === 'chaos' ? pickChaosMutator({ question, rng: this.rng }) : null;
     state = startMatch(state, { nowMs, question, questionQueue, mutator, rng: this.rng });
 
@@ -504,7 +509,12 @@ export class MatchService {
               // Con cola fijada no se consulta el mazo mutable: la partida
               // termina con el contenido con el que empezó.
               const queued = state.questionQueue?.[0];
-              const question = queued ?? await this.pickQuestion(this.decksFor(state.config.mode), state.usedQuestionIds, state.config.mode, room._id);
+              const picked = queued ?? await this.pickQuestion(this.decksFor(state.config.mode), state.usedQuestionIds, state.config.mode, room._id);
+              const question = this.renderQuestionForState(state, picked);
+              // advanceRound toma queue[0] cuando existe: actualizamos la copia local.
+              if (queued && state.questionQueue) {
+                state.questionQueue = [question, ...state.questionQueue.slice(1)];
+              }
               const mutator = state.config.mode === 'chaos' ? pickChaosMutator({ question, rng: this.rng }) : null;
               next = advanceRound(state, { nowMs, question, mutator });
             }
@@ -612,6 +622,20 @@ export class MatchService {
       if (e instanceof DomainError) throw new MatchServiceError('INVALID_COMMAND', e.message);
       throw e;
     }
+  }
+
+  private renderQuestionForState(state: MatchState, question: EngineQuestionCard): EngineQuestionCard {
+    const rendered = renderPlayerNameTemplate({
+      text: question.text,
+      players: state.players.map((p) => ({ playerId: p.playerId, alias: p.alias, active: p.active })),
+      usedProtagonistPlayerIds: state.usedProtagonistPlayerIds ?? [],
+      rng: this.rng,
+    });
+    if (rendered.protagonistPlayerId) {
+      state.usedProtagonistPlayerIds = [...(state.usedProtagonistPlayerIds ?? []), rendered.protagonistPlayerId];
+    }
+    if (rendered.text === question.text) return question;
+    return { ...question, text: rendered.text };
   }
 
   private decksFor(mode: 'familiar' | 'adult' | 'chaos'): EngineDecks {
