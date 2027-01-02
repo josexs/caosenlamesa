@@ -1,9 +1,9 @@
 import { createApp, type App as VueApp } from 'vue';
 import './style.css';
 import './app.css';
-import { isAdminPath, isDemoPath, isPrototypePath, migrateLegacyHash, normalizePathname, parseJoinCodeFromPath } from './router';
+import { isAdminPath, isDemoPath, isPrototypePath, isTvPath, migrateLegacyHash, normalizePathname, parseJoinCodeFromPath } from './router';
 
-type AppKind = 'prototype-demo' | 'prototype-lab' | 'real';
+type AppKind = 'prototype-demo' | 'prototype-lab' | 'tv' | 'real';
 
 let mounted: VueApp | null = null;
 let mountedKind: AppKind | null = null;
@@ -31,6 +31,7 @@ function loadPrototypeFonts(): void {
 function kindForPath(pathname: string): AppKind {
   if (isDemoPath(pathname)) return 'prototype-demo';
   if (isPrototypePath(pathname)) return 'prototype-lab';
+  if (isTvPath(pathname)) return 'tv';
   return 'real';
 }
 
@@ -56,7 +57,19 @@ async function mountKind(kind: AppKind): Promise<void> {
     return;
   }
 
+  if (kind === 'tv') {
+    document.body.classList.remove('prototype-mode');
+    document.body.classList.add('tv-mode');
+    document.title = 'Caos en la Mesa — pantalla de sala';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#121018');
+    const { default: TvApp } = await import('./tv/TvApp.vue');
+    mounted = createApp(TvApp);
+    mounted.mount(host);
+    return;
+  }
+
   document.body.classList.remove('prototype-mode');
+  document.body.classList.remove('tv-mode');
   document.title = 'Caos en la Mesa — juego de cartas para amigos';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#121018');
   const { default: App } = await import('./App.vue');

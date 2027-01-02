@@ -43,11 +43,23 @@ export function parseJoinCodeFromPath(pathname: string): string | null {
   return m[1].toUpperCase();
 }
 
+export function parseTvCodeFromPath(pathname: string): string | null {
+  const p = normalizePathname(pathname);
+  const m = /^\/tv\/([A-Za-z0-9-]{1,16})$/.exec(p);
+  if (!m?.[1]) return null;
+  return m[1].toUpperCase();
+}
+
+export function isTvPath(pathname: string): boolean {
+  return parseTvCodeFromPath(pathname) !== null;
+}
+
 export type AppRoute =
   | { name: 'demo' }
   | { name: 'prototype' }
   | { name: 'admin' }
   | { name: 'join'; code: string }
+  | { name: 'tv'; code: string }
   | { name: 'home' }
   | { name: 'unknown'; path: string };
 
@@ -58,6 +70,8 @@ export function resolveRoute(pathname: string): AppRoute {
   if (p === '/admin') return { name: 'admin' };
   const join = parseJoinCodeFromPath(p);
   if (join) return { name: 'join', code: join };
+  const tv = parseTvCodeFromPath(p);
+  if (tv) return { name: 'tv', code: tv };
   if (p === '/' || p === '' || p === '/index.html') return { name: 'home' };
   return { name: 'unknown', path: p };
 }

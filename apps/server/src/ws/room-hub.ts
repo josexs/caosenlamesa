@@ -15,6 +15,8 @@ type SocketContext = {
   playerId?: string;
   /** Generación de conexión con la que este socket quedó vinculado. */
   connectionEpoch?: number;
+  /** Socket de solo lectura (pantalla TV): no es jugador. */
+  spectator?: boolean;
 };
 
 export class RoomHub {
@@ -44,7 +46,7 @@ export class RoomHub {
     const prev = this.ctx.get(socket) ?? {};
     // remove from previous room if any
     if (prev.roomCode && prev.roomCode !== info.roomCode) this.rooms.get(prev.roomCode)?.delete(socket);
-    this.ctx.set(socket, { ...prev, ...info });
+    this.ctx.set(socket, { ...prev, ...info, spectator: false });
     let set = this.rooms.get(info.roomCode);
     if (!set) { set = new Set(); this.rooms.set(info.roomCode, set); }
     // prevent duplicate connections for same player: detach old socket context BEFORE closing
@@ -64,6 +66,16 @@ export class RoomHub {
         try { other.close(4001, 'replaced'); } catch {}
       }
     }
+    set.add(socket);
+  }
+
+  /** Binds a read-only spectator socket to room broadcasts (no player session). */
+  bindSpectator(socket: WebSocket, roomCode: string) {
+    const prev = this.ctx.get(socket) ?? {};
+    if (prev.roomCode && prev.roomCode !== roomCode) this.rooms.get(prev.roomCode)?.delete(socket);
+    this.ctx.set(socket, { roomCode, spectator: true });
+    let set = this.rooms.get(roomCode);
+    if (!set) { set = new Set(); this.rooms.set(roomCode, set); }
     set.add(socket);
   }
 
@@ -348,6 +360,7 @@ export class RoomHub {
         case 'match.deck_info': return await this.onMatchDeckInfo(socket, command);
         case 'match.rate_question': return await this.onRateQuestion(socket, command);
         case 'match.my_rating': return await this.onMyRating(socket, command);
+        case 'tv.watch': return await this.onTvWatch(socket, command);
         default:
           this.sendError(socket, 'INVALID_COMMAND', 'Comando no soportado.', command.requestId);
       }
@@ -520,6 +533,23 @@ export class RoomHub {
     const code = command.payload.roomCode.toUpperCase().trim();
     if (ctx?.playerId && ctx?.roomCode === code) {
       await this.sendMatchToSocket(socket, code, ctx.playerId);
+    }
+  }
+
+  /** Read-only spectator (TV): subscribes to public room/match broadcasts. */
+  private async onTvWatch(socket: WebSocket, command: any) {
+    const code = String(command.payload.code).toUpperCase().trim();
+    const room = await this.roomService.getRoomStateByCode(code);
+    this.bindSpectator(socket, code);
+    this.send(socket, makeServerEvent({ v: PROTOCOL_VERSION, type: 'room.state', requestId: command.requestId, payload: { room } }));
+    try {
+      const svc = this.matchService;
+      if (svc) {
+        const match = await svc.getPublicMatch(room.id);
+        this.send(socket, makeServerEvent({ v: PROTOCOL_VERSION, type: 'match.state', payload: { room, match } }));
+      }
+    } catch {
+      // best-effort: room state was already sent
     }
   }
 
