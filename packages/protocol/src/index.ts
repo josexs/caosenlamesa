@@ -141,6 +141,10 @@ const MatchMyRatingPayloadSchema = z.object({
   sessionToken: SessionTokenSchema,
 });
 
+const TvWatchPayloadSchema = z.object({
+  code: RoomCodeSchema,
+});
+
 export const ClientCommandSchema = z.discriminatedUnion('type', [
   MessageEnvelopeSchema.extend({ type: z.literal('client.hello'), payload: ClientHelloPayloadSchema }),
   MessageEnvelopeSchema.extend({ type: z.literal('client.ping'), payload: PingPayloadSchema }),
@@ -159,6 +163,7 @@ export const ClientCommandSchema = z.discriminatedUnion('type', [
   MessageEnvelopeSchema.extend({ type: z.literal('match.deck_info'), payload: MatchDeckInfoPayloadSchema }),
   MessageEnvelopeSchema.extend({ type: z.literal('match.rate_question'), requestId: z.string().min(1), payload: MatchRateQuestionPayloadSchema }),
   MessageEnvelopeSchema.extend({ type: z.literal('match.my_rating'), requestId: z.string().min(1), payload: MatchMyRatingPayloadSchema }),
+  MessageEnvelopeSchema.extend({ type: z.literal('tv.watch'), requestId: z.string().min(1), payload: TvWatchPayloadSchema }),
 ]);
 
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;
