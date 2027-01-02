@@ -56,8 +56,14 @@ async function playFullMatch(ctx: Awaited<ReturnType<typeof setup>>, code: strin
         const view = await matchService.forPlayer(code, s.sessionToken, true);
         if (view.match?.round?.phase !== 'collecting_responses') break;
         if ((view.match.round.submittedPlayerIds as string[]).includes(s.playerId)) continue;
-        const offered = view.match.round.offeredAnswers;
-        await matchService.submitAnswer(code, s.sessionToken, { kind: 'card', cardId: offered[submitIdx++ % offered.length]!.id });
+        const r = view.match.round;
+        const offered = r.offeredAnswers;
+        const mustFreeText = r.mutator === 'mandatory_free_text' || offered.length === 0;
+        if (mustFreeText) {
+          await matchService.submitAnswer(code, s.sessionToken, { kind: 'free_text', text: `Respuesta libre ${s.playerId} ${r.roundIndex}` });
+        } else {
+          await matchService.submitAnswer(code, s.sessionToken, { kind: 'card', cardId: offered[submitIdx++ % offered.length]!.id });
+        }
       }
     } else if (round.phase === 'voting') {
       for (const s of sessions) {
